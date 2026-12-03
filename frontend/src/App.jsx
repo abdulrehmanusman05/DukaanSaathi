@@ -63,9 +63,24 @@ const UI_STRINGS = {
   }
 }
 
+const TOKEN_STORAGE_KEY = 'dukaansaathi_token'
+
 export default function App() {
+  // Authentication States
+  const [authToken, setAuthToken] = useState(() => localStorage.getItem(TOKEN_STORAGE_KEY) || '')
+  const [authUser, setAuthUser] = useState(null)
+  const [authChecking, setAuthChecking] = useState(Boolean(localStorage.getItem(TOKEN_STORAGE_KEY)))
+  const [authMode, setAuthMode] = useState('login') // 'login' | 'signup'
+  const [authEmail, setAuthEmail] = useState('')
+  const [authPassword, setAuthPassword] = useState('')
+  const [authFullName, setAuthFullName] = useState('')
+  const [authShopName, setAuthShopName] = useState('')
+  const [authError, setAuthError] = useState('')
+  const [authSubmitting, setAuthSubmitting] = useState(false)
+
+  // App States
   const [activeTab, setActiveTab] = useState('dashboard')
-  const [health, setHealth] = useState({ status: 'Connecting...', firestore: 'pending' })
+  const [health, setHealth] = useState({ status: 'Connecting...', firestore: 'pending', storage: 'sqlite' })
   const [messages, setMessages] = useState([
     {
       sender: 'assistant',
@@ -75,7 +90,46 @@ export default function App() {
   const [inputVal, setInputVal] = useState('')
   const [loading, setLoading] = useState(false)
   const [items, setItems] = useState([])
+  const [sales, setSales] = useState([])
   const chatEndRef = useRef(null)
+
+  // Item CRUD Modal States
+  const [itemModalOpen, setItemModalOpen] = useState(false)
+  const [editingItem, setEditingItem] = useState(null)
+  const [itemForm, setItemForm] = useState({
+    name: '',
+    urdu_name: '',
+    stock_quantity: '',
+    unit: 'kg',
+    cost_price: '',
+    selling_price: '',
+    low_stock_threshold: '5',
+    supplier_name: 'Al-Madina Wholesale Mart',
+    category: 'General Kiryana'
+  })
+  const [itemSaving, setItemSaving] = useState(false)
+
+  // Sale CRUD Modal States
+  const [saleModalOpen, setSaleModalOpen] = useState(false)
+  const [editingSale, setEditingSale] = useState(null)
+  const [saleForm, setSaleForm] = useState({
+    item_id: '',
+    quantity: '1',
+    rate: '',
+    total_amount: '',
+    note: ''
+  })
+  const [saleSaving, setSaleSaving] = useState(false)
+
+  // Customer Create/Edit Modal States
+  const [customerFormModal, setCustomerFormModal] = useState(false)
+  const [editingCustomerRecord, setEditingCustomerRecord] = useState(null)
+  const [customerForm, setCustomerForm] = useState({
+    name: '',
+    urdu_name: '',
+    phone: '',
+    current_balance: '0'
+  })
 
   // Voice & Audio Recording States
   const [isRecording, setIsRecording] = useState(false)
@@ -96,7 +150,7 @@ export default function App() {
   // Udhaar & Customer Khata States
   const [customers, setCustomers] = useState([])
   const [selectedCustomer, setSelectedCustomer] = useState(null)
-  const [modalType, setModalType] = useState(null) // 'udhaar' | 'payment' | 'history' | 'reminder' | null
+  const [modalType, setModalType] = useState(null)
   const [amountInput, setAmountInput] = useState('')
   const [noteInput, setNoteInput] = useState('')
   const [customerSearch, setCustomerSearch] = useState('')
@@ -129,8 +183,40 @@ export default function App() {
 
   const isUrduText = (text) => /[\u0600-\u06FF]/.test(text || '')
 
-  const fetchItems = () => {
-    fetch('/api/items')
+  const apiFetch = (url, options = {}, tokenOverride = null) => {
+    const activeToken = tokenOverride ?? authToken
+    const headers = new Headers(options.headers || {})
+    if (activeToken) {
+      headers.set('Authorization', `Bearer ${activeToken}`)
+    }
+    return fetch(url, { ...options, headers })
+  }
+
+  const handleSignOut = () => {
+    localStorage.removeItem(TOKEN_STORAGE_KEY)
+    setAuthToken('')
+    setAuthUser(null)
+    setItems([])
+    setSales([])
+    setCustomers([])
+    setPurchaseOrders([])
+    setStockForecast(null)
+    setDashboardData(null)
+    setExtractedInvoice(null)
+    setActiveTab('dashboard')
+  }
+
+  const loadAllStoreData = (tokenOverride = null) => {
+    fetchDashboard(tokenOverride)
+    fetchItems(tokenOverride)
+    fetchSales(tokenOverride)
+    fetchCustomers(tokenOverride)
+    fetchStockForecast(tokenOverride)
+    fetchPurchaseOrders(tokenOverride)
+  }
+
+  const fetchItems = (tokenOverride = null) => {
+    apiFetch('/api/items', {}, tokenOverride)
       .then(res => res.json())
       .then(data => {
         if (data.items) setItems(data.items)
@@ -138,8 +224,17 @@ export default function App() {
       .catch(() => {})
   }
 
-  const fetchCustomers = () => {
-    fetch('/api/customers')
+  const fetchSales = (tokenOverride = null) => {
+    apiFetch('/api/sales?limit=50', {}, tokenOverride)
+      .then(res => res.json())
+      .then(data => {
+        if (data.sales) setSales(data.sales)
+      })
+      .catch(() => {})
+  }
+
+  const fetchCustomers = (tokenOverride = null) => {
+    apiFetch('/api/customers', {}, tokenOverride)
       .then(res => res.json())
       .then(data => {
         if (data.customers) setCustomers(data.customers)
@@ -147,8 +242,8 @@ export default function App() {
       .catch(() => {})
   }
 
-  const fetchStockForecast = () => {
-    fetch('/api/stock-forecast')
+  const fetchStockForecast = (tokenOverride = null) => {
+    apiFetch('/api/stock-forecast', {}, tokenOverride)
       .then(res => res.json())
       .then(data => {
         if (data.success) setStockForecast(data)
@@ -156,8 +251,8 @@ export default function App() {
       .catch(() => {})
   }
 
-  const fetchPurchaseOrders = () => {
-    fetch('/api/purchase-orders')
+  const fetchPurchaseOrders = (tokenOverride = null) => {
+    apiFetch('/api/purchase-orders', {}, tokenOverride)
       .then(res => res.json())
       .then(data => {
         if (data.purchase_orders) setPurchaseOrders(data.purchase_orders)
@@ -165,10 +260,10 @@ export default function App() {
       .catch(() => {})
   }
 
-  const fetchDashboard = () => {
+  const fetchDashboard = (tokenOverride = null) => {
     setDashboardLoading(true)
     setDashboardError(null)
-    fetch('/api/dashboard')
+    apiFetch('/api/dashboard', {}, tokenOverride)
       .then(res => {
         if (!res.ok) throw new Error('Dashboard data load nahi ho saka.')
         return res.json()
@@ -184,10 +279,330 @@ export default function App() {
       })
   }
 
+  useEffect(() => {
+    fetch('/health')
+      .then(res => res.json())
+      .then(data => setHealth(data))
+      .catch(() => setHealth({ status: 'Offline', firestore: 'disconnected', storage: 'sqlite' }))
+
+    if (authToken) {
+      setAuthChecking(true)
+      apiFetch('/api/auth/me', {}, authToken)
+        .then(res => {
+          if (!res.ok) throw new Error('Session expired')
+          return res.json()
+        })
+        .then(data => {
+          setAuthUser(data.user)
+          loadAllStoreData(authToken)
+        })
+        .catch(() => {
+          handleSignOut()
+        })
+        .finally(() => {
+          setAuthChecking(false)
+        })
+    }
+  }, [])
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages])
+
+  const handleAuthSubmit = async (e) => {
+    e.preventDefault()
+    setAuthError('')
+    setAuthSubmitting(true)
+    try {
+      const endpoint = authMode === 'signup' ? '/api/auth/signup' : '/api/auth/login'
+      const body = authMode === 'signup'
+        ? {
+            email: authEmail,
+            password: authPassword,
+            full_name: authFullName,
+            shop_name: authShopName
+          }
+        : {
+            email: authEmail,
+            password: authPassword
+          }
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        throw new Error(data.detail || 'Authentication fail ho gayi.')
+      }
+      localStorage.setItem(TOKEN_STORAGE_KEY, data.token)
+      setAuthToken(data.token)
+      setAuthUser(data.user)
+      setAuthPassword('')
+      loadAllStoreData(data.token)
+    } catch (err) {
+      setAuthError(err.message)
+    } finally {
+      setAuthSubmitting(false)
+    }
+  }
+
+  // Store Item CRUD Handlers
+  const openAddItemModal = () => {
+    setEditingItem(null)
+    setItemForm({
+      name: '',
+      urdu_name: '',
+      stock_quantity: '0',
+      unit: 'kg',
+      cost_price: '0',
+      selling_price: '0',
+      low_stock_threshold: '5',
+      supplier_name: 'Al-Madina Wholesale Mart',
+      category: 'General Kiryana'
+    })
+    setItemModalOpen(true)
+  }
+
+  const openEditItemModal = (item) => {
+    setEditingItem(item)
+    setItemForm({
+      name: item.name || '',
+      urdu_name: item.urdu_name || '',
+      stock_quantity: String(item.stock_quantity ?? 0),
+      unit: item.unit || 'kg',
+      cost_price: String(item.cost_price ?? 0),
+      selling_price: String(item.selling_price ?? 0),
+      low_stock_threshold: String(item.low_stock_threshold ?? 5),
+      supplier_name: item.supplier_name || 'Al-Madina Wholesale Mart',
+      category: item.category || 'General Kiryana'
+    })
+    setItemModalOpen(true)
+  }
+
+  const handleSaveItem = async (e) => {
+    e.preventDefault()
+    if (!itemForm.name.trim() || itemSaving) return
+    setItemSaving(true)
+    try {
+      const payload = {
+        name: itemForm.name.trim(),
+        urdu_name: itemForm.urdu_name.trim() || itemForm.name.trim(),
+        stock_quantity: parseFloat(itemForm.stock_quantity) || 0,
+        unit: itemForm.unit,
+        cost_price: parseFloat(itemForm.cost_price) || 0,
+        selling_price: parseFloat(itemForm.selling_price) || 0,
+        low_stock_threshold: parseFloat(itemForm.low_stock_threshold) || 5,
+        supplier_name: itemForm.supplier_name.trim() || 'Al-Madina Wholesale Mart',
+        category: itemForm.category.trim() || 'General Kiryana'
+      }
+      const url = editingItem ? `/api/items/${editingItem.id}` : '/api/items'
+      const method = editingItem ? 'PUT' : 'POST'
+      const res = await apiFetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.detail || 'Item save nahi ho saka.')
+      setItemModalOpen(false)
+      fetchItems()
+      fetchStockForecast()
+      fetchDashboard()
+    } catch (err) {
+      alert(err.message)
+    } finally {
+      setItemSaving(false)
+    }
+  }
+
+  const handleDeleteItem = async (itemId, itemName) => {
+    if (!window.confirm(`Kya aap "${itemName}" ko store se hatana chahte hain?`)) return
+    try {
+      const res = await apiFetch(`/api/items/${itemId}`, { method: 'DELETE' })
+      if (!res.ok) {
+        const data = await res.json()
+        throw new Error(data.detail || 'Delete nahi ho saka.')
+      }
+      fetchItems()
+      fetchStockForecast()
+      fetchDashboard()
+    } catch (err) {
+      alert(err.message)
+    }
+  }
+
+  // Sales CRUD Handlers
+  const openAddSaleModal = () => {
+    const firstItem = items[0]
+    setEditingSale(null)
+    setSaleForm({
+      item_id: firstItem?.id || '',
+      quantity: '1',
+      rate: firstItem ? String(firstItem.selling_price || 0) : '',
+      total_amount: firstItem ? String(firstItem.selling_price || 0) : '',
+      note: ''
+    })
+    setSaleModalOpen(true)
+  }
+
+  const openEditSaleModal = (sale) => {
+    setEditingSale(sale)
+    setSaleForm({
+      item_id: sale.item_id,
+      quantity: String(sale.quantity ?? 1),
+      rate: String(sale.rate ?? 0),
+      total_amount: String(sale.total_amount ?? 0),
+      note: sale.note || ''
+    })
+    setSaleModalOpen(true)
+  }
+
+  const handleSaveSale = async (e) => {
+    e.preventDefault()
+    if (saleSaving) return
+    setSaleSaving(true)
+    try {
+      const qty = parseFloat(saleForm.quantity) || 0
+      const rate = parseFloat(saleForm.rate) || 0
+      const total = saleForm.total_amount !== '' ? parseFloat(saleForm.total_amount) : qty * rate
+
+      if (editingSale) {
+        const res = await apiFetch(`/api/sales/${editingSale.sale_id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            quantity: qty,
+            rate,
+            total_amount: total,
+            note: saleForm.note
+          })
+        })
+        const data = await res.json()
+        if (!res.ok) throw new Error(data.detail || 'Sale update nahi ho saki.')
+      } else {
+        const res = await apiFetch('/api/sales', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            item_id: saleForm.item_id,
+            quantity: qty,
+            rate,
+            note: saleForm.note
+          })
+        })
+        const data = await res.json()
+        if (!res.ok) throw new Error(data.detail || 'Sale record nahi ho saki.')
+      }
+      setSaleModalOpen(false)
+      fetchSales()
+      fetchItems()
+      fetchDashboard()
+      fetchStockForecast()
+    } catch (err) {
+      alert(err.message)
+    } finally {
+      setSaleSaving(false)
+    }
+  }
+
+  const handleDeleteSale = async (saleId) => {
+    if (!window.confirm('Kya aap is bikri ki entry ko hatana chahte hain? Stock wapas jor diya jayega.')) return
+    try {
+      const res = await apiFetch(`/api/sales/${saleId}`, { method: 'DELETE' })
+      if (!res.ok) {
+        const data = await res.json()
+        throw new Error(data.detail || 'Sale delete nahi ho saki.')
+      }
+      fetchSales()
+      fetchItems()
+      fetchDashboard()
+      fetchStockForecast()
+    } catch (err) {
+      alert(err.message)
+    }
+  }
+
+  // Customer Create / Edit Handlers
+  const openAddCustomerModal = () => {
+    setEditingCustomerRecord(null)
+    setCustomerForm({ name: '', urdu_name: '', phone: '', current_balance: '0' })
+    setCustomerFormModal(true)
+  }
+
+  const openEditCustomerModal = (cust) => {
+    setEditingCustomerRecord(cust)
+    setCustomerForm({
+      name: cust.name || '',
+      urdu_name: cust.urdu_name || '',
+      phone: cust.phone || '',
+      current_balance: String(cust.current_balance ?? 0)
+    })
+    setCustomerFormModal(true)
+  }
+
+  const handleSaveCustomerForm = async (e) => {
+    e.preventDefault()
+    if (!customerForm.name.trim() || actionLoading) return
+    setActionLoading(true)
+    try {
+      if (editingCustomerRecord) {
+        const res = await apiFetch(`/api/customers/${editingCustomerRecord.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: customerForm.name.trim(),
+            urdu_name: customerForm.urdu_name.trim() || customerForm.name.trim(),
+            phone: customerForm.phone.trim()
+          })
+        })
+        const data = await res.json()
+        if (!res.ok) throw new Error(data.detail || 'Customer update nahi ho saka.')
+      } else {
+        const res = await apiFetch('/api/customers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: customerForm.name.trim(),
+            urdu_name: customerForm.urdu_name.trim() || customerForm.name.trim(),
+            phone: customerForm.phone.trim(),
+            current_balance: parseFloat(customerForm.current_balance) || 0
+          })
+        })
+        const data = await res.json()
+        if (!res.ok) throw new Error(data.detail || 'Customer add nahi ho saka.')
+      }
+      setCustomerFormModal(false)
+      fetchCustomers()
+      fetchDashboard()
+    } catch (err) {
+      alert(err.message)
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  const handleDeleteCustomer = async (cust) => {
+    if (!window.confirm(`Kya aap "${cust.name}" ka khata delete karna chahte hain?`)) return
+    try {
+      const res = await apiFetch(`/api/customers/${cust.id}`, { method: 'DELETE' })
+      if (!res.ok) {
+        const data = await res.json()
+        throw new Error(data.detail || 'Delete nahi ho saka.')
+      }
+      setCustomerFormModal(false)
+      fetchCustomers()
+      fetchDashboard()
+    } catch (err) {
+      alert(err.message)
+    }
+  }
+
   const handleVerifyPin = async (e) => {
     if (e) e.preventDefault()
     try {
-      const res = await fetch('/api/verify-pin', {
+      const res = await apiFetch('/api/verify-pin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pin: pinInput })
@@ -205,23 +620,6 @@ export default function App() {
       setPinError('Connection error: ' + err.message)
     }
   }
-
-  useEffect(() => {
-    fetch('/health')
-      .then(res => res.json())
-      .then(data => setHealth(data))
-      .catch(() => setHealth({ status: 'Offline', firestore: 'disconnected' }))
-
-    fetchDashboard()
-    fetchItems()
-    fetchCustomers()
-    fetchStockForecast()
-    fetchPurchaseOrders()
-  }, [])
-
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
 
   const pickSupportedMimeType = () => {
     if (typeof MediaRecorder === 'undefined') return ''
@@ -322,7 +720,7 @@ export default function App() {
     const endpoint = `${backendUrl}/api/transcribe`
 
     try {
-      const res = await fetch(endpoint, {
+      const res = await apiFetch(endpoint, {
         method: 'POST',
         body: formData
       })
@@ -348,7 +746,7 @@ export default function App() {
     setLoading(true)
 
     try {
-      const res = await fetch('/chat', {
+      const res = await apiFetch('/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: text })
@@ -359,6 +757,7 @@ export default function App() {
 
       fetchDashboard()
       fetchItems()
+      fetchSales()
       fetchCustomers()
       fetchStockForecast()
       fetchPurchaseOrders()
@@ -382,7 +781,7 @@ export default function App() {
     formData.append('file', file)
 
     try {
-      const res = await fetch('/api/invoices/upload', {
+      const res = await apiFetch('/api/invoices/upload', {
         method: 'POST',
         body: formData
       })
@@ -414,7 +813,7 @@ export default function App() {
     setInvoiceLoading(true)
     setInvoiceError(null)
     try {
-      const res = await fetch('/api/invoices/confirm', {
+      const res = await apiFetch('/api/invoices/confirm', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -439,7 +838,7 @@ export default function App() {
   const handleDraftPO = async () => {
     setPoLoading(true)
     try {
-      const res = await fetch('/api/purchase-orders/draft', {
+      const res = await apiFetch('/api/purchase-orders/draft', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({})
@@ -459,7 +858,7 @@ export default function App() {
   const handleApprovePO = async (poId) => {
     setPoLoading(true)
     try {
-      const res = await fetch(`/api/purchase-orders/${poId}/approve`, {
+      const res = await apiFetch(`/api/purchase-orders/${poId}/approve`, {
         method: 'POST'
       })
       const data = await res.json()
@@ -479,7 +878,7 @@ export default function App() {
   const handleRejectPO = async (poId) => {
     setPoLoading(true)
     try {
-      const res = await fetch(`/api/purchase-orders/${poId}/reject`, {
+      const res = await apiFetch(`/api/purchase-orders/${poId}/reject`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reason: 'Shopkeeper ne reject kiya' })
@@ -503,7 +902,7 @@ export default function App() {
     if (!selectedCustomer || !amountInput || actionLoading) return
     setActionLoading(true)
     try {
-      const res = await fetch(`/api/customers/${selectedCustomer.id}/udhaar`, {
+      const res = await apiFetch(`/api/customers/${selectedCustomer.id}/udhaar`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ amount: parseFloat(amountInput), note: noteInput || 'Dukaan udhaar' })
@@ -529,7 +928,7 @@ export default function App() {
     if (!selectedCustomer || !amountInput || actionLoading) return
     setActionLoading(true)
     try {
-      const res = await fetch(`/api/customers/${selectedCustomer.id}/payment`, {
+      const res = await apiFetch(`/api/customers/${selectedCustomer.id}/payment`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ amount: parseFloat(amountInput), note: noteInput || 'Baqaya wasool' })
@@ -558,7 +957,7 @@ export default function App() {
     setModalType('reminder')
     setActionLoading(true)
     try {
-      const res = await fetch(`/api/customers/${cust.id}/reminder`, {
+      const res = await apiFetch(`/api/customers/${cust.id}/reminder`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ language: lang })
@@ -578,7 +977,7 @@ export default function App() {
     setCopiedReminder(false)
     setActionLoading(true)
     try {
-      const res = await fetch(`/api/customers/${selectedCustomer.id}/reminder`, {
+      const res = await apiFetch(`/api/customers/${selectedCustomer.id}/reminder`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ language: lang })
@@ -602,13 +1001,160 @@ export default function App() {
   const t = UI_STRINGS[currentLanguage] || UI_STRINGS.roman_urdu
   const isOnline = health.status === 'OK'
 
+  if (authChecking) {
+    return (
+      <div className="auth-wrapper">
+        <div className="auth-card" style={{ textAlign: 'center' }}>
+          <h2 className="hand-font" style={{ fontSize: '26px' }}>🏪 DukaanSaathi</h2>
+          <p style={{ marginTop: '8px', color: 'var(--ink-medium)', fontWeight: 600 }}>
+            Aapki dukaan ka register khul raha hai...
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  if (!authUser) {
+    return (
+      <div className="auth-wrapper">
+        <div className="auth-card">
+          <div style={{ textAlign: 'center', marginBottom: '18px' }}>
+            <div style={{ fontSize: '36px' }}>🏪</div>
+            <h1 className="hand-font" style={{ fontSize: '30px', fontWeight: 700, color: 'var(--ink-dark)' }}>
+              DukaanSaathi <span className="urdu" style={{ fontSize: '22px' }}>دکان ساتھی</span>
+            </h1>
+            <p style={{ fontSize: '13.5px', color: 'var(--ink-medium)', fontWeight: 600, marginTop: '4px' }}>
+              Apni dukaan ka hisaab, items aur bikri mehfooz rakhne ke liye Sign In karein
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', gap: '8px', marginBottom: '18px' }}>
+            <button
+              type="button"
+              className={`tab-btn ${authMode === 'login' ? 'active' : ''}`}
+              style={{ flex: 1, justifyContent: 'center' }}
+              onClick={() => {
+                setAuthMode('login')
+                setAuthError('')
+              }}
+            >
+              🔑 Sign In
+            </button>
+            <button
+              type="button"
+              className={`tab-btn ${authMode === 'signup' ? 'active' : ''}`}
+              style={{ flex: 1, justifyContent: 'center' }}
+              onClick={() => {
+                setAuthMode('signup')
+                setAuthError('')
+              }}
+            >
+              ✨ Naya Account
+            </button>
+          </div>
+
+          <form onSubmit={handleAuthSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            {authMode === 'signup' && (
+              <>
+                <div>
+                  <label style={{ fontSize: '12.5px', fontWeight: 700, display: 'block', marginBottom: '5px' }}>
+                    Dukaan Ka Naam (Shop Name)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Al-Madina Kiryana Store"
+                    value={authShopName}
+                    onChange={(e) => setAuthShopName(e.target.value)}
+                    className="scrap-input"
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: '12.5px', fontWeight: 700, display: 'block', marginBottom: '5px' }}>
+                    Aapka Naam (Owner Name)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Bilal Ahmed"
+                    value={authFullName}
+                    onChange={(e) => setAuthFullName(e.target.value)}
+                    className="scrap-input"
+                  />
+                </div>
+              </>
+            )}
+
+            <div>
+              <label style={{ fontSize: '12.5px', fontWeight: 700, display: 'block', marginBottom: '5px' }}>
+                Email Address
+              </label>
+              <input
+                type="email"
+                required
+                placeholder="shop@example.com"
+                value={authEmail}
+                onChange={(e) => setAuthEmail(e.target.value)}
+                className="scrap-input"
+              />
+            </div>
+
+            <div>
+              <label style={{ fontSize: '12.5px', fontWeight: 700, display: 'block', marginBottom: '5px' }}>
+                Password
+              </label>
+              <input
+                type="password"
+                required
+                minLength={4}
+                placeholder="Kam az kam 4 characters"
+                value={authPassword}
+                onChange={(e) => setAuthPassword(e.target.value)}
+                className="scrap-input"
+              />
+            </div>
+
+            {authError && (
+              <div style={{ background: '#fde4e1', border: '1.5px solid var(--stamp-red)', borderRadius: '9px', padding: '9px 12px', color: 'var(--stamp-red)', fontSize: '13px', fontWeight: 700 }}>
+                ⚠️ {authError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              className="confirm-btn"
+              disabled={authSubmitting}
+              style={{ width: '100%', justifyContent: 'center', padding: '12px', marginTop: '4px' }}
+            >
+              {authSubmitting
+                ? 'Intezar karein...'
+                : authMode === 'signup'
+                  ? '✓ Dukaan Account Banayein'
+                  : '🔓 Dukaan Kholein (Sign In)'}
+            </button>
+          </form>
+
+          <div style={{ marginTop: '16px', paddingTop: '12px', borderTop: '1.5px dashed #cbb89d', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', color: 'var(--ink-muted)', fontWeight: 700 }}>
+            <span>💾 {health.storage === 'postgres' ? 'PostgreSQL Connected' : 'Local Database Ready'}</span>
+            <span className={`badge ${isOnline ? 'badge-success' : 'badge-warning'}`} style={{ fontSize: '11px' }}>
+              ● {isOnline ? 'Online' : health.status}
+            </span>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="container">
       {/* Scrapbook Top Header */}
       <header className="header">
         <div className="logo-section">
-          <h1>🏪 DukaanSaathi <span className="urdu">دکان ساتھی</span></h1>
-          <p>{t.tagline}</p>
+          <h1>
+            🏪 {authUser.shop_name} <span className="urdu">دکان ساتھی</span>
+          </h1>
+          <p>
+            {t.tagline} • 👤 {authUser.full_name || authUser.email}
+          </p>
         </div>
         <div className="header-controls">
           <div className="lang-toggle-group">
@@ -650,8 +1196,17 @@ export default function App() {
             {isLocked ? '🔒 Locked' : t.lockShop}
           </button>
 
+          <button
+            className="action-btn action-btn-primary"
+            style={{ padding: '6px 13px' }}
+            onClick={handleSignOut}
+            title="Sign out"
+          >
+            🚪 Sign Out
+          </button>
+
           <span className={`badge ${isOnline ? 'badge-success' : 'badge-warning'}`}>
-            ● {isOnline ? 'Online' : health.status}
+            ● {isOnline ? (health.storage === 'postgres' ? 'Saved DB' : 'Online') : health.status}
           </span>
         </div>
       </header>
@@ -753,7 +1308,7 @@ export default function App() {
         </button>
       </nav>
 
-      {/* TAB 1: Executive Dashboard */}
+      {/* TAB 1: Executive Dashboard & Sales Register */}
       {activeTab === 'dashboard' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
           {dashboardLoading && (
@@ -765,7 +1320,7 @@ export default function App() {
           {dashboardError && (
             <div className="scrap-card" style={{ background: '#fde4e1', padding: '12px 18px', color: 'var(--stamp-red)', fontSize: '13px', fontWeight: 700, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span>⚠️ {dashboardError}</span>
-              <button onClick={fetchDashboard} className="action-btn" style={{ padding: '4px 12px' }}>
+              <button onClick={() => fetchDashboard()} className="action-btn" style={{ padding: '4px 12px' }}>
                 Retry
               </button>
             </div>
@@ -820,7 +1375,7 @@ export default function App() {
               <h3 className="hand-font" style={{ fontSize: '21px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' }}>
                 📝 {t.dailySummary}
               </h3>
-              <button onClick={fetchDashboard} className="action-btn" style={{ padding: '5px 12px' }}>
+              <button onClick={() => fetchDashboard()} className="action-btn" style={{ padding: '5px 12px' }}>
                 🔄 {t.refresh}
               </button>
             </div>
@@ -844,9 +1399,9 @@ export default function App() {
 
               {(!dashboardData?.top_sellers || dashboardData.top_sellers.length === 0) ? (
                 <div style={{ padding: '28px 16px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: '14px', fontWeight: 600 }}>
-                  <p>Abhi aaj koi bikri darj nahi hui.</p>
+                  <p>Abhi koi bikri darj nahi hui.</p>
                   <p style={{ marginTop: '6px', fontSize: '12.5px' }}>
-                    Bikri likhne ke liye Voice &amp; Chat par jaayein.
+                    Neeche "+ Nayi Bikri" dabayein ya Voice &amp; Chat se likhein.
                   </p>
                 </div>
               ) : (
@@ -914,6 +1469,75 @@ export default function App() {
               </div>
             </div>
           </div>
+
+          {/* Editable Sales Register */}
+          <div className="scrap-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
+              <h3 className="hand-font" style={{ fontSize: '21px', fontWeight: 700 }}>
+                🧾 Bikriyan Register (Saved Sales)
+              </h3>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button onClick={() => fetchSales()} className="action-btn" style={{ padding: '6px 12px' }}>
+                  🔄 Refresh
+                </button>
+                <button
+                  onClick={openAddSaleModal}
+                  className="confirm-btn"
+                  style={{ padding: '6px 14px', fontSize: '13px' }}
+                  disabled={items.length === 0}
+                >
+                  ➕ Nayi Bikri
+                </button>
+              </div>
+            </div>
+
+            {sales.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '24px', color: 'var(--ink-muted)', fontWeight: 600, fontSize: '13.5px' }}>
+                Abhi koi bikri save nahi hui. "+ Nayi Bikri" dabayein ya Voice &amp; Chat use karein.
+              </div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table className="invoice-table" style={{ marginTop: '0' }}>
+                  <thead>
+                    <tr>
+                      <th>Item</th>
+                      <th>Miqdaar</th>
+                      <th>Rate</th>
+                      <th>Kul Raqam</th>
+                      <th>Waqt</th>
+                      <th>Edit / Delete</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sales.map((s) => (
+                      <tr key={s.sale_id}>
+                        <td>
+                          <strong>{s.item_name}</strong>
+                          {s.note ? <div style={{ fontSize: '11px', color: 'var(--ink-muted)' }}>{s.note}</div> : null}
+                        </td>
+                        <td style={{ fontWeight: 700 }}>{s.quantity} {s.unit}</td>
+                        <td>Rs. {Number(s.rate || 0).toLocaleString()}</td>
+                        <td style={{ fontWeight: 800, color: 'var(--stamp-green)' }}>Rs. {Number(s.total_amount || 0).toLocaleString()}</td>
+                        <td style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>
+                          {s.timestamp ? new Date(s.timestamp).toLocaleString() : '-'}
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            <button className="mini-icon-btn" onClick={() => openEditSaleModal(s)}>
+                              ✏️ Edit
+                            </button>
+                            <button className="mini-icon-btn mini-icon-btn-danger" onClick={() => handleDeleteSale(s.sale_id)}>
+                              🗑️
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -971,7 +1595,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Quick Everyday Shopkeeper Phrases */}
           <div className="chips-container">
             {quickPrompts.map((p, i) => (
               <button key={i} className="chip" onClick={() => setInputVal(p)} disabled={loading}>
@@ -1064,7 +1687,6 @@ export default function App() {
 
           {extractedInvoice && !invoiceLoading && (
             <div className="invoice-review-grid">
-              {/* Left: Polaroid Frame Preview */}
               <div className="polaroid-frame">
                 <h3 className="hand-font" style={{ fontSize: '19px', marginBottom: '10px', color: 'var(--ink-dark)' }}>
                   📄 Bill Ki Tasveer
@@ -1088,7 +1710,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Right: Editable Lines & Confirmation */}
               <div className="scrap-card">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
                   <h3 className="hand-font" style={{ fontSize: '22px', fontWeight: 700 }}>
@@ -1269,9 +1890,14 @@ export default function App() {
                 className="scrap-input"
               />
             </div>
-            <button onClick={fetchCustomers} className="action-btn" style={{ padding: '10px 16px' }}>
-              🔄 Refresh Khata
-            </button>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button onClick={() => fetchCustomers()} className="action-btn" style={{ padding: '10px 14px' }}>
+                🔄 Refresh
+              </button>
+              <button onClick={openAddCustomerModal} className="confirm-btn" style={{ padding: '9px 16px', fontSize: '13.5px' }}>
+                ➕ Naya Gahak
+              </button>
+            </div>
           </div>
 
           <div className="customers-grid">
@@ -1288,11 +1914,20 @@ export default function App() {
                   <div key={c.id} className="customer-card">
                     <div className="customer-header">
                       <div>
-                        <div className="customer-name">{c.name}</div>
+                        <div className="customer-name" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <span>{c.name}</span>
+                          <button
+                            className="mini-icon-btn"
+                            onClick={() => openEditCustomerModal(c)}
+                            title="Edit gahak"
+                          >
+                            ✏️
+                          </button>
+                        </div>
                         <div className="customer-urdu-name urdu-text" style={{ textAlign: 'left', lineHeight: 1.4 }}>
                           {c.urdu_name}
                         </div>
-                        <div className="customer-phone">📞 {c.phone}</div>
+                        <div className="customer-phone">📞 {c.phone || 'Phone nahi'}</div>
                       </div>
                       <span className={`badge ${hasBalance ? 'badge-danger' : 'badge-success'}`}>
                         {hasBalance ? 'Baqaya Baqi' : '✓ Cleared'}
@@ -1349,6 +1984,91 @@ export default function App() {
                 )
               })}
           </div>
+
+          {/* MODAL: Add/Edit Customer */}
+          {customerFormModal && (
+            <div className="modal-overlay" onClick={() => setCustomerFormModal(false)}>
+              <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+                <div className="modal-header">
+                  <h3 className="hand-font" style={{ fontSize: '22px' }}>
+                    {editingCustomerRecord ? '✏️ Gahak Ki Tafseel Badlein' : '➕ Naya Gahak Khata'}
+                  </h3>
+                  <button className="close-btn" onClick={() => setCustomerFormModal(false)}>✕</button>
+                </div>
+                <form onSubmit={handleSaveCustomerForm} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <div>
+                    <label style={{ fontSize: '12.5px', fontWeight: 700, display: 'block', marginBottom: '5px' }}>
+                      Naam (English / Roman)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={customerForm.name}
+                      onChange={(e) => setCustomerForm({ ...customerForm, name: e.target.value })}
+                      className="scrap-input"
+                      placeholder="e.g. Hamza"
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '12.5px', fontWeight: 700, display: 'block', marginBottom: '5px' }}>
+                      Urdu Naam (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={customerForm.urdu_name}
+                      onChange={(e) => setCustomerForm({ ...customerForm, urdu_name: e.target.value })}
+                      className="scrap-input"
+                      placeholder="حمزہ"
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '12.5px', fontWeight: 700, display: 'block', marginBottom: '5px' }}>
+                      Phone Number
+                    </label>
+                    <input
+                      type="text"
+                      value={customerForm.phone}
+                      onChange={(e) => setCustomerForm({ ...customerForm, phone: e.target.value })}
+                      className="scrap-input"
+                      placeholder="+923001234567"
+                    />
+                  </div>
+                  {!editingCustomerRecord && (
+                    <div>
+                      <label style={{ fontSize: '12.5px', fontWeight: 700, display: 'block', marginBottom: '5px' }}>
+                        Shuruwati Baqaya (PKR)
+                      </label>
+                      <input
+                        type="number"
+                        value={customerForm.current_balance}
+                        onChange={(e) => setCustomerForm({ ...customerForm, current_balance: e.target.value })}
+                        className="scrap-input"
+                      />
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px' }}>
+                    {editingCustomerRecord ? (
+                      <button
+                        type="button"
+                        className="action-btn action-btn-primary"
+                        onClick={() => handleDeleteCustomer(editingCustomerRecord)}
+                      >
+                        🗑️ Delete
+                      </button>
+                    ) : <span />}
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <button type="button" className="action-btn" onClick={() => setCustomerFormModal(false)}>
+                        Cancel
+                      </button>
+                      <button type="submit" className="confirm-btn" disabled={actionLoading}>
+                        ✓ Save Karein
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
 
           {/* MODAL 1: Add Udhaar */}
           {modalType === 'udhaar' && selectedCustomer && (
@@ -1623,7 +2343,7 @@ export default function App() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
               <h3 className="hand-font" style={{ fontSize: '22px', fontWeight: 700 }}>📊 Stock Kitne Din Chalega</h3>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                <button onClick={fetchStockForecast} className="action-btn" style={{ padding: '7px 14px' }}>
+                <button onClick={() => fetchStockForecast()} className="action-btn" style={{ padding: '7px 14px' }}>
                   🔄 Refresh
                 </button>
                 <button
@@ -1677,7 +2397,7 @@ export default function App() {
           <div className="scrap-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
               <h3 className="hand-font" style={{ fontSize: '22px', fontWeight: 700 }}>📋 Purchase Orders</h3>
-              <button onClick={fetchPurchaseOrders} className="action-btn" style={{ padding: '6px 14px' }}>
+              <button onClick={() => fetchPurchaseOrders()} className="action-btn" style={{ padding: '6px 14px' }}>
                 🔄 Refresh Orders
               </button>
             </div>
@@ -1782,25 +2502,299 @@ export default function App() {
         </div>
       )}
 
-      {/* Pinned Live Kiryana Stock Shelf */}
+      {/* Pinned Editable Store Stock Shelf */}
       <div className="stock-bar">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h3 className="hand-font" style={{ fontSize: '20px', color: 'var(--ink-dark)' }}>
-            📦 Dukaan Ka Maujooda Stock
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+          <h3 className="hand-font" style={{ fontSize: '21px', color: 'var(--ink-dark)' }}>
+            📦 Dukaan Ka Maujooda Stock ({items.length} Items)
           </h3>
-          <button onClick={fetchItems} className="action-btn" style={{ padding: '4px 12px' }}>
-            🔄 Refresh
-          </button>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button onClick={() => fetchItems()} className="action-btn" style={{ padding: '5px 12px' }}>
+              🔄 Refresh
+            </button>
+            <button onClick={openAddItemModal} className="confirm-btn" style={{ padding: '6px 14px', fontSize: '13px' }}>
+              ➕ Naya Item
+            </button>
+          </div>
         </div>
         <div className="stock-grid">
-          {items.map((item, i) => (
-            <div key={i} className="stock-item-pill">
+          {items.map((item) => (
+            <div key={item.id} className="stock-item-pill">
               <div className="stock-item-name">{item.name} ({item.urdu_name})</div>
               <div className="stock-item-qty">{item.stock_quantity} {item.unit}</div>
+              <div style={{ fontSize: '11px', color: 'var(--ink-muted)', fontWeight: 700 }}>
+                Rate: Rs. {item.selling_price}
+              </div>
+              <div className="stock-item-actions">
+                <button className="mini-icon-btn" onClick={() => openEditItemModal(item)}>
+                  ✏️ Edit
+                </button>
+                <button className="mini-icon-btn mini-icon-btn-danger" onClick={() => handleDeleteItem(item.id, item.name)}>
+                  🗑️
+                </button>
+              </div>
             </div>
           ))}
         </div>
       </div>
+
+      {/* MODAL: Add / Edit Store Item */}
+      {itemModalOpen && (
+        <div className="modal-overlay" onClick={() => setItemModalOpen(false)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="hand-font" style={{ fontSize: '22px' }}>
+                {editingItem ? `✏️ Edit Item: ${editingItem.name}` : '➕ Store Mein Naya Item Jorein'}
+              </h3>
+              <button className="close-btn" onClick={() => setItemModalOpen(false)}>✕</button>
+            </div>
+            <form onSubmit={handleSaveItem} style={{ display: 'flex', flexDirection: 'column', gap: '11px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>Item Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={itemForm.name}
+                    onChange={(e) => setItemForm({ ...itemForm, name: e.target.value })}
+                    className="scrap-input"
+                    placeholder="e.g. Cheeni"
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>Urdu Name</label>
+                  <input
+                    type="text"
+                    value={itemForm.urdu_name}
+                    onChange={(e) => setItemForm({ ...itemForm, urdu_name: e.target.value })}
+                    className="scrap-input"
+                    placeholder="چینی"
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>Stock Qty</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    required
+                    value={itemForm.stock_quantity}
+                    onChange={(e) => setItemForm({ ...itemForm, stock_quantity: e.target.value })}
+                    className="scrap-input"
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>Unit</label>
+                  <select
+                    value={itemForm.unit}
+                    onChange={(e) => setItemForm({ ...itemForm, unit: e.target.value })}
+                    className="scrap-input"
+                  >
+                    <option value="kg">kg</option>
+                    <option value="packet">packet</option>
+                    <option value="liter">liter</option>
+                    <option value="bottle">bottle</option>
+                    <option value="bag">bag</option>
+                    <option value="piece">piece</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>Low Alert</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={itemForm.low_stock_threshold}
+                    onChange={(e) => setItemForm({ ...itemForm, low_stock_threshold: e.target.value })}
+                    className="scrap-input"
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>Cost Price (PKR)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={itemForm.cost_price}
+                    onChange={(e) => setItemForm({ ...itemForm, cost_price: e.target.value })}
+                    className="scrap-input"
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>Selling Price (PKR)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    required
+                    value={itemForm.selling_price}
+                    onChange={(e) => setItemForm({ ...itemForm, selling_price: e.target.value })}
+                    className="scrap-input"
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>Supplier</label>
+                  <input
+                    type="text"
+                    value={itemForm.supplier_name}
+                    onChange={(e) => setItemForm({ ...itemForm, supplier_name: e.target.value })}
+                    className="scrap-input"
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, display: 'block', marginBottom: '4px' }}>Category</label>
+                  <input
+                    type="text"
+                    value={itemForm.category}
+                    onChange={(e) => setItemForm({ ...itemForm, category: e.target.value })}
+                    className="scrap-input"
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
+                <button type="button" className="action-btn" onClick={() => setItemModalOpen(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="confirm-btn" disabled={itemSaving}>
+                  {itemSaving ? 'Saving...' : '✓ Save Karein'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Add / Edit Sale */}
+      {saleModalOpen && (
+        <div className="modal-overlay" onClick={() => setSaleModalOpen(false)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="hand-font" style={{ fontSize: '22px' }}>
+                {editingSale ? `✏️ Edit Sale: ${editingSale.item_name}` : '➕ Nayi Bikri Darj Karein'}
+              </h3>
+              <button className="close-btn" onClick={() => setSaleModalOpen(false)}>✕</button>
+            </div>
+            <form onSubmit={handleSaveSale} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {!editingSale && (
+                <div>
+                  <label style={{ fontSize: '12.5px', fontWeight: 700, display: 'block', marginBottom: '5px' }}>
+                    Item Chunein
+                  </label>
+                  <select
+                    value={saleForm.item_id}
+                    onChange={(e) => {
+                      const chosen = items.find(it => it.id === e.target.value)
+                      const rate = chosen ? Number(chosen.selling_price || 0) : 0
+                      const qty = parseFloat(saleForm.quantity) || 1
+                      setSaleForm({
+                        ...saleForm,
+                        item_id: e.target.value,
+                        rate: String(rate),
+                        total_amount: String(rate * qty)
+                      })
+                    }}
+                    className="scrap-input"
+                  >
+                    {items.map(it => (
+                      <option key={it.id} value={it.id}>
+                        {it.name} ({it.stock_quantity} {it.unit} available) — Rs. {it.selling_price}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ fontSize: '12.5px', fontWeight: 700, display: 'block', marginBottom: '5px' }}>
+                    Miqdaar (Qty)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    required
+                    value={saleForm.quantity}
+                    onChange={(e) => {
+                      const q = e.target.value
+                      const r = parseFloat(saleForm.rate) || 0
+                      setSaleForm({
+                        ...saleForm,
+                        quantity: q,
+                        total_amount: String(Math.round((parseFloat(q) || 0) * r * 100) / 100)
+                      })
+                    }}
+                    className="scrap-input"
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: '12.5px', fontWeight: 700, display: 'block', marginBottom: '5px' }}>
+                    Rate (PKR)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    required
+                    value={saleForm.rate}
+                    onChange={(e) => {
+                      const r = e.target.value
+                      const q = parseFloat(saleForm.quantity) || 0
+                      setSaleForm({
+                        ...saleForm,
+                        rate: r,
+                        total_amount: String(Math.round(q * (parseFloat(r) || 0) * 100) / 100)
+                      })
+                    }}
+                    className="scrap-input"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label style={{ fontSize: '12.5px', fontWeight: 700, display: 'block', marginBottom: '5px' }}>
+                  Kul Raqam (Total PKR)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  required
+                  value={saleForm.total_amount}
+                  onChange={(e) => setSaleForm({ ...saleForm, total_amount: e.target.value })}
+                  className="scrap-input"
+                />
+              </div>
+
+              <div>
+                <label style={{ fontSize: '12.5px', fontWeight: 700, display: 'block', marginBottom: '5px' }}>
+                  Note (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={saleForm.note}
+                  onChange={(e) => setSaleForm({ ...saleForm, note: e.target.value })}
+                  className="scrap-input"
+                  placeholder="e.g. Cash sale"
+                />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px' }}>
+                <button type="button" className="action-btn" onClick={() => setSaleModalOpen(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="confirm-btn" disabled={saleSaving}>
+                  {saleSaving ? 'Saving...' : '✓ Save Bikri'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

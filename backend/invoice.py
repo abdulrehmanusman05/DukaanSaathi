@@ -25,6 +25,7 @@ logger = logging.getLogger("dukaansaathi.invoice")
 from backend.matching import resolve_item, ITEM_CATALOG
 from backend.tools import adjust_stock, _get_item_from_store, _save_item_to_store, log_tool_call
 from backend.database import get_db
+from backend.storage import get_current_store_id, db_get_invoice, db_upsert_invoice
 
 # Strict JSON Schema for invoice line item
 class InvoiceLineItem(BaseModel):
@@ -263,10 +264,13 @@ def process_and_store_invoice(image_bytes: bytes, filename: str, mime_type: str 
         "created_at": datetime.now(timezone.utc).isoformat()
     }
 
-    # Store in memory & Firestore
-    _INVOICES_STORE[invoice_id] = invoice_doc
+    # Store in persistent storage, memory & Firestore
+    sid = get_current_store_id()
+    db_upsert_invoice(sid, invoice_id, invoice_doc)
+    if sid == "default_store":
+        _INVOICES_STORE[invoice_id] = invoice_doc
     db = get_db()
-    if db:
+    if db and sid == "default_store":
         try:
             db.collection("invoices").document(invoice_id).set(invoice_doc)
         except Exception as e:
@@ -290,8 +294,11 @@ def confirm_invoice_and_add_stock(invoice_id: str, confirmed_lines: List[Dict[st
     Executes adjust_stock with post-write verification for every item.
     Supports creating new products for unmatched lines.
     """
-    invoice = _INVOICES_STORE.get(invoice_id)
-    if not invoice:
+    sid = get_current_store_id()
+    invoice = db_get_invoice(sid, invoice_id)
+    if not invoice and sid == "default_store":
+        invoice = _INVOICES_STORE.get(invoice_id)
+    if not invoice and sid == "default_store":
         db = get_db()
         if db:
             doc = db.collection("invoices").document(invoice_id).get()
@@ -366,10 +373,12 @@ def confirm_invoice_and_add_stock(invoice_id: str, confirmed_lines: List[Dict[st
     invoice["status"] = "confirmed"
     invoice["confirmed_at"] = datetime.now(timezone.utc).isoformat()
     invoice["applied_lines"] = applied_results
-    _INVOICES_STORE[invoice_id] = invoice
+    db_upsert_invoice(sid, invoice_id, invoice)
+    if sid == "default_store":
+        _INVOICES_STORE[invoice_id] = invoice
 
     db = get_db()
-    if db:
+    if db and sid == "default_store":
         try:
             db.collection("invoices").document(invoice_id).set(invoice)
         except Exception:
@@ -392,4 +401,10 @@ def confirm_invoice_and_add_stock(invoice_id: str, confirmed_lines: List[Dict[st
     }
 
 def get_invoice(invoice_id: str) -> Optional[Dict[str, Any]]:
-    return _INVOICES_STORE.get(invoice_id)
+    sid = get_current_store_id()
+    inv = db_get_invoice(sid, invoice_id)
+    if inv:
+        return inv
+    if sid == "default_store":
+        return _INVOICES_STORE.get(invoice_id)
+    return None

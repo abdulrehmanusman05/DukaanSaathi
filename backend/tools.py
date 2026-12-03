@@ -15,6 +15,7 @@ Includes:
 
 import os
 import re
+import copy
 import time
 import uuid
 from datetime import datetime, timezone
@@ -22,6 +23,27 @@ from typing import Dict, Any, Optional, List
 from difflib import SequenceMatcher
 from backend.matching import resolve_item, ITEM_CATALOG
 from backend.database import get_db
+from backend.storage import (
+    get_current_store_id,
+    db_get_items,
+    db_get_item,
+    db_upsert_item,
+    db_delete_item,
+    db_get_sales,
+    db_get_sale,
+    db_upsert_sale,
+    db_delete_sale,
+    db_get_customers,
+    db_get_customer,
+    db_upsert_customer,
+    db_delete_customer,
+    db_get_purchase_orders,
+    db_get_purchase_order,
+    db_upsert_purchase_order,
+    db_insert_log,
+    db_get_logs,
+    db_clear_store,
+)
 
 # Local memory store initialized with seed defaults (used when Firestore credentials are not live or for fast local testing)
 _LOCAL_STORE: Dict[str, Dict[str, Any]] = {
@@ -269,52 +291,161 @@ _SALES_LOGS: List[Dict[str, Any]] = []
 _AGENT_LOGS: List[Dict[str, Any]] = []
 _PURCHASE_ORDERS_STORE: Dict[str, Dict[str, Any]] = {}
 
+_SEED_ITEMS_TEMPLATE = copy.deepcopy(_LOCAL_STORE)
+_SEED_CUSTOMERS_TEMPLATE = copy.deepcopy(_CUSTOMERS_STORE)
+_SEEDED_STORES = set()
+
+
+def seed_store_data(store_id: str) -> None:
+    """Seed a brand-new user store with starter kiryana items and sample khata."""
+    for item_id, item_data in _SEED_ITEMS_TEMPLATE.items():
+        db_upsert_item(store_id, item_id, copy.deepcopy(item_data))
+    for cust_id, cust_data in _SEED_CUSTOMERS_TEMPLATE.items():
+        db_upsert_customer(store_id, cust_id, copy.deepcopy(cust_data))
+    _SEEDED_STORES.add(store_id)
+
+
+def _ensure_default_store_seeded() -> None:
+    sid = get_current_store_id()
+    if sid in _SEEDED_STORES:
+        return
+    if sid == "default_store":
+        if not db_get_items(sid) and not db_get_customers(sid):
+            seed_store_data(sid)
+    _SEEDED_STORES.add(sid)
+
+
 def reset_local_store():
-    """Helper for testing to reset store state."""
+    """Helper for testing to reset default store state."""
     global _SALES_LOGS, _AGENT_LOGS, _PURCHASE_ORDERS_STORE
     _SALES_LOGS.clear()
     _AGENT_LOGS.clear()
     _PURCHASE_ORDERS_STORE.clear()
-    _LOCAL_STORE["item_cheeni"]["stock_quantity"] = 20.0
-    _LOCAL_STORE["item_atta"]["stock_quantity"] = 50.0
-    _LOCAL_STORE["item_chai_patti"]["stock_quantity"] = 15.0
-    _LOCAL_STORE["item_surkh_mirch"]["stock_quantity"] = 12.0
-    _LOCAL_STORE["item_daal_chana"]["stock_quantity"] = 25.0
-    _CUSTOMERS_STORE["cust_ali"]["current_balance"] = 800.0
-    _CUSTOMERS_STORE["cust_ali_raza"]["current_balance"] = 1200.0
-    _CUSTOMERS_STORE["cust_usman"]["current_balance"] = 1500.0
-    _CUSTOMERS_STORE["cust_bilal"]["current_balance"] = 350.0
-    _CUSTOMERS_STORE["cust_tariq"]["current_balance"] = 0.0
-    # Reset transaction histories
-    _CUSTOMERS_STORE["cust_ali"]["history"] = [
-        {"id": "tx_init_1", "type": "udhaar", "amount": 800.0, "old_balance": 0.0, "new_balance": 800.0, "note": "Pichla baqaya", "timestamp": "2026-11-20T10:00:00Z"}
-    ]
-    _CUSTOMERS_STORE["cust_ali_raza"]["history"] = [
-        {"id": "tx_init_2", "type": "udhaar", "amount": 1200.0, "old_balance": 0.0, "new_balance": 1200.0, "note": "Ration udhaar", "timestamp": "2026-11-21T12:00:00Z"}
-    ]
+    _LOCAL_STORE.clear()
+    _LOCAL_STORE.update(copy.deepcopy(_SEED_ITEMS_TEMPLATE))
+    _CUSTOMERS_STORE.clear()
+    _CUSTOMERS_STORE.update(copy.deepcopy(_SEED_CUSTOMERS_TEMPLATE))
+    db_clear_store("default_store")
+    seed_store_data("default_store")
+
 
 def _get_item_from_store(item_id: str) -> Optional[Dict[str, Any]]:
+    _ensure_default_store_seeded()
+    sid = get_current_store_id()
     db = get_db()
-    if db:
+    if db and sid == "default_store":
         try:
             doc = db.collection("items").document(item_id).get()
             if doc.exists:
                 return doc.to_dict()
         except Exception:
             pass
-    return _LOCAL_STORE.get(item_id)
+    item = db_get_item(sid, item_id)
+    if item is not None:
+        return item
+    if sid == "default_store":
+        return _LOCAL_STORE.get(item_id)
+    return None
+
 
 def _save_item_to_store(item_id: str, data: Dict[str, Any]):
-    _LOCAL_STORE[item_id] = data
+    sid = get_current_store_id()
+    db_upsert_item(sid, item_id, data)
+    if sid == "default_store":
+        _LOCAL_STORE[item_id] = data
     db = get_db()
-    if db:
+    if db and sid == "default_store":
         try:
             db.collection("items").document(item_id).set(data)
         except Exception:
             pass
 
+
+def get_all_items() -> List[Dict[str, Any]]:
+    _ensure_default_store_seeded()
+    sid = get_current_store_id()
+    items = db_get_items(sid)
+    if sid == "default_store" and not items:
+        return list(_LOCAL_STORE.values())
+    return items
+
+
+def _get_all_sales_internal() -> List[Dict[str, Any]]:
+    sid = get_current_store_id()
+    sales = db_get_sales(sid)
+    if sid == "default_store" and not sales and _SALES_LOGS:
+        return list(_SALES_LOGS)
+    return sales
+
+
+def _get_all_customers_internal() -> List[Dict[str, Any]]:
+    _ensure_default_store_seeded()
+    sid = get_current_store_id()
+    customers = db_get_customers(sid)
+    if sid == "default_store" and not customers:
+        return list(_CUSTOMERS_STORE.values())
+    return customers
+
+
+def _save_customer_to_store(cust_id: str, cust: Dict[str, Any]) -> None:
+    sid = get_current_store_id()
+    db_upsert_customer(sid, cust_id, cust)
+    if sid == "default_store":
+        _CUSTOMERS_STORE[cust_id] = cust
+    db = get_db()
+    if db and sid == "default_store":
+        try:
+            db.collection("customers").document(cust_id).set(cust)
+        except Exception:
+            pass
+
+
+def resolve_item_in_store(item_name: str) -> Dict[str, Any]:
+    """Resolve an item using catalog aliases first, then dynamic items stored in the user's shop."""
+    store_items = get_all_items()
+    store_by_id = {it["id"]: it for it in store_items}
+
+    res = resolve_item(item_name)
+    if res["status"] == "matched" and res["item_id"] in store_by_id:
+        return res
+    if res["status"] == "ambiguous":
+        return res
+
+    q = (item_name or "").lower().strip()
+    if not q:
+        return {"status": "not_found", "message": "Item name empty."}
+
+    for it in store_items:
+        name_l = it.get("name", "").lower()
+        urdu = it.get("urdu_name", "")
+        if q == name_l or (urdu and q == urdu):
+            return {
+                "status": "matched",
+                "item_id": it["id"],
+                "canonical_name": it["name"],
+                "urdu_name": it.get("urdu_name", it["name"]),
+                "default_unit": it.get("unit", "kg"),
+                "match_type": "store_exact",
+            }
+
+    partial = [it for it in store_items if q in it.get("name", "").lower() or it.get("name", "").lower() in q]
+    if len(partial) == 1:
+        it = partial[0]
+        return {
+            "status": "matched",
+            "item_id": it["id"],
+            "canonical_name": it["name"],
+            "urdu_name": it.get("urdu_name", it["name"]),
+            "default_unit": it.get("unit", "kg"),
+            "match_type": "store_partial",
+        }
+
+    return res
+
+
 def log_tool_call(tool_name: str, args: Dict[str, Any], result: Dict[str, Any], verified: Optional[bool], duration_ms: float):
-    """Logs tool execution to agent_logs collection and memory."""
+    """Logs tool execution to store_logs and memory."""
+    sid = get_current_store_id()
     log_entry = {
         "log_id": f"log_{uuid.uuid4().hex[:10]}",
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -324,9 +455,14 @@ def log_tool_call(tool_name: str, args: Dict[str, Any], result: Dict[str, Any], 
         "verified": verified,
         "duration_ms": duration_ms
     }
-    _AGENT_LOGS.append(log_entry)
+    try:
+        db_insert_log(sid, log_entry)
+    except Exception:
+        pass
+    if sid == "default_store":
+        _AGENT_LOGS.append(log_entry)
     db = get_db()
-    if db:
+    if db and sid == "default_store":
         try:
             db.collection("agent_logs").document(log_entry["log_id"]).set(log_entry)
         except Exception:
@@ -335,8 +471,9 @@ def log_tool_call(tool_name: str, args: Dict[str, Any], result: Dict[str, Any], 
 
 def get_agent_logs(limit: int = 20) -> List[Dict[str, Any]]:
     """Returns recent tool call logs."""
+    sid = get_current_store_id()
     db = get_db()
-    if db:
+    if db and sid == "default_store":
         try:
             docs = db.collection("agent_logs").order_by("timestamp", direction="DESCENDING").limit(limit).stream()
             items = [d.to_dict() for d in docs]
@@ -344,7 +481,12 @@ def get_agent_logs(limit: int = 20) -> List[Dict[str, Any]]:
                 return items
         except Exception:
             pass
-    return list(reversed(_AGENT_LOGS[-limit:]))
+    logs = db_get_logs(sid, limit=limit)
+    if logs:
+        return logs
+    if sid == "default_store":
+        return list(reversed(_AGENT_LOGS[-limit:]))
+    return []
 
 # ----------------- TOOL 1: get_product -----------------
 def get_product(item_name: str) -> Dict[str, Any]:
@@ -352,7 +494,7 @@ def get_product(item_name: str) -> Dict[str, Any]:
     Get product stock and price information using alias and fuzzy matching.
     """
     start_time = time.time()
-    res = resolve_item(item_name)
+    res = resolve_item_in_store(item_name)
     
     if res["status"] == "ambiguous":
         out = {
@@ -408,7 +550,7 @@ def record_sale(item_name: str, quantity: float, unit: str = "kg", price_per_uni
     Record a sale for an item, update inventory stock, and execute the post-write verify step.
     """
     start_time = time.time()
-    res = resolve_item(item_name)
+    res = resolve_item_in_store(item_name)
     
     if res["status"] == "ambiguous":
         out = {
@@ -475,9 +617,12 @@ def record_sale(item_name: str, quantity: float, unit: str = "kg", price_per_uni
         "total_amount": total_amount,
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
-    _SALES_LOGS.append(sale_record)
+    sid = get_current_store_id()
+    db_upsert_sale(sid, sale_record["sale_id"], sale_record)
+    if sid == "default_store":
+        _SALES_LOGS.append(sale_record)
     db = get_db()
-    if db:
+    if db and sid == "default_store":
         try:
             db.collection("sales").document(sale_record["sale_id"]).set(sale_record)
         except Exception:
@@ -514,7 +659,7 @@ def adjust_stock(item_name: str, quantity_delta: float, unit: str = "kg", reason
     Never deletes data; correcting adjustments undo mistakes.
     """
     start_time = time.time()
-    res = resolve_item(item_name)
+    res = resolve_item_in_store(item_name)
     
     if res["status"] != "matched":
         out = {
@@ -573,9 +718,10 @@ def get_low_stock(threshold: Optional[float] = None) -> Dict[str, Any]:
     """
     start_time = time.time()
     all_items = []
+    sid = get_current_store_id()
 
     db = get_db()
-    if db:
+    if db and sid == "default_store":
         try:
             docs = db.collection("items").stream()
             for doc in docs:
@@ -584,7 +730,7 @@ def get_low_stock(threshold: Optional[float] = None) -> Dict[str, Any]:
             pass
 
     if not all_items:
-        all_items = list(_LOCAL_STORE.values())
+        all_items = get_all_items()
 
     low_items = []
     for item in all_items:
@@ -631,14 +777,15 @@ def query_sales(item_name: Optional[str] = None, limit: int = 10) -> Dict[str, A
     matched_id = None
     canonical = None
     if item_name:
-        res = resolve_item(item_name)
+        res = resolve_item_in_store(item_name)
         if res["status"] == "matched":
             matched_id = res["item_id"]
             canonical = res["canonical_name"]
 
     sales_list = []
+    sid = get_current_store_id()
     db = get_db()
-    if db:
+    if db and sid == "default_store":
         try:
             query = db.collection("sales").order_by("timestamp", direction="DESCENDING").limit(limit)
             docs = query.stream()
@@ -650,9 +797,10 @@ def query_sales(item_name: Optional[str] = None, limit: int = 10) -> Dict[str, A
             pass
 
     if not sales_list:
-        filtered = _SALES_LOGS
+        all_sales = _get_all_sales_internal()
+        filtered = all_sales
         if matched_id:
-            filtered = [s for s in _SALES_LOGS if s.get("item_id") == matched_id]
+            filtered = [s for s in all_sales if s.get("item_id") == matched_id]
         sales_list = list(reversed(filtered[-limit:]))
 
     total_revenue = sum(float(s.get("total_amount", 0)) for s in sales_list)
@@ -676,10 +824,11 @@ def resolve_customer(name_query: str) -> Dict[str, Any]:
     q = name_query.lower().strip()
     # Normalize common honorifics in Pakistani shops
     q_norm = re.sub(r'\b(bhai|sahib|sb|janab|khan|ji)\b', '', q).strip()
+    all_customers = _get_all_customers_internal()
 
     # 1. Exact match check (full English name, Urdu script, or alias)
-    for cust_id, cust in _CUSTOMERS_STORE.items():
-        if q == cust["name"].lower() or q == cust["urdu_name"] or q in [a.lower() for a in cust.get("aliases", [])]:
+    for cust in all_customers:
+        if q == cust["name"].lower() or q == cust.get("urdu_name", "") or q in [a.lower() for a in cust.get("aliases", [])]:
             return {
                 "status": "matched",
                 "customer": cust,
@@ -694,7 +843,7 @@ def resolve_customer(name_query: str) -> Dict[str, Any]:
 
     # 2. Check for close/ambiguous candidates
     matched_candidates = []
-    for cust_id, cust in _CUSTOMERS_STORE.items():
+    for cust in all_customers:
         c_name = cust["name"].lower()
         c_urdu = cust.get("urdu_name", "")
         # Prefix, substring or word overlap
@@ -818,14 +967,8 @@ def record_udhaar(customer_name: str, amount: float, note: Optional[str] = None)
     cust["history"].append(tx)
 
     # Post-write verify step: read back from store and verify equality
+    _save_customer_to_store(cust["id"], cust)
     verified = (float(cust["current_balance"]) == new_bal)
-
-    db = get_db()
-    if db:
-        try:
-            db.collection("customers").document(cust["id"]).set(cust)
-        except Exception:
-            pass
 
     out = {
         "success": True,
@@ -888,14 +1031,8 @@ def record_payment(customer_name: str, amount: float, note: Optional[str] = None
     cust["history"].append(tx)
 
     # Post-write verify step: read back from store and verify equality
+    _save_customer_to_store(cust["id"], cust)
     verified = (float(cust["current_balance"]) == new_bal)
-
-    db = get_db()
-    if db:
-        try:
-            db.collection("customers").document(cust["id"]).set(cust)
-        except Exception:
-            pass
 
     out = {
         "success": True,
@@ -973,8 +1110,9 @@ def draft_reminder(customer_name: str, language: str = "roman_urdu") -> Dict[str
 
 def get_all_customers() -> List[Dict[str, Any]]:
     """Return all customer records with current balance and transaction history."""
+    sid = get_current_store_id()
     db = get_db()
-    if db:
+    if db and sid == "default_store":
         try:
             docs = db.collection("customers").stream()
             results = [d.to_dict() for d in docs]
@@ -982,7 +1120,7 @@ def get_all_customers() -> List[Dict[str, Any]]:
                 return results
         except Exception:
             pass
-    return list(_CUSTOMERS_STORE.values())
+    return _get_all_customers_internal()
 
 # ----------------- PHASE 6: STOCK FORECAST & PURCHASE ORDERS -----------------
 def calculate_days_of_stock(item_id: str, days_window: int = 7) -> Dict[str, Any]:
@@ -1000,15 +1138,16 @@ def calculate_days_of_stock(item_id: str, days_window: int = 7) -> Dict[str, Any
 
     # Fetch recent sales for this item
     item_sales = []
+    sid = get_current_store_id()
     db = get_db()
-    if db:
+    if db and sid == "default_store":
         try:
             docs = db.collection("sales").where("item_id", "==", item_id).stream()
             item_sales = [d.to_dict() for d in docs]
         except Exception:
             pass
     if not item_sales:
-        item_sales = [s for s in _SALES_LOGS if s.get("item_id") == item_id]
+        item_sales = [s for s in _get_all_sales_internal() if s.get("item_id") == item_id]
 
     if item_sales:
         total_qty_sold = sum(float(s.get("quantity", 0)) for s in item_sales)
@@ -1054,8 +1193,8 @@ def get_stock_forecast(threshold_days: float = 3.0) -> Dict[str, Any]:
     """
     start_time = time.time()
     forecasts = []
-    for item_id in _LOCAL_STORE.keys():
-        fc = calculate_days_of_stock(item_id)
+    for item in get_all_items():
+        fc = calculate_days_of_stock(item["id"])
         if fc:
             forecasts.append(fc)
 
@@ -1089,7 +1228,7 @@ def draft_purchase_order(supplier_name: Optional[str] = None, item_names: Option
     candidate_items = []
     if item_names:
         for name in item_names:
-            res = resolve_item(name)
+            res = resolve_item_in_store(name)
             if res["status"] == "matched":
                 fc = calculate_days_of_stock(res["item_id"])
                 if fc:
@@ -1171,16 +1310,20 @@ def draft_purchase_order(supplier_name: Optional[str] = None, item_names: Option
         "rejected_at": None
     }
 
-    _PURCHASE_ORDERS_STORE[po_id] = po
+    sid = get_current_store_id()
+    db_upsert_purchase_order(sid, po_id, po)
+    if sid == "default_store":
+        _PURCHASE_ORDERS_STORE[po_id] = po
     db = get_db()
-    if db:
+    if db and sid == "default_store":
         try:
             db.collection("purchase_orders").document(po_id).set(po)
         except Exception:
             pass
 
     # Post-write verify step
-    verified = (_PURCHASE_ORDERS_STORE.get(po_id, {}).get("status") == "pending_approval")
+    saved_po = db_get_purchase_order(sid, po_id) or {}
+    verified = (saved_po.get("status") == "pending_approval")
 
     out = {
         "success": True,
@@ -1197,8 +1340,11 @@ def approve_purchase_order(po_id: str, approved_by: str = "shopkeeper") -> Dict[
     GUARDRAIL: Approval must happen only from the UI, never directly from an autonomous agent action.
     """
     start_time = time.time()
-    po = _PURCHASE_ORDERS_STORE.get(po_id)
-    if not po:
+    sid = get_current_store_id()
+    po = db_get_purchase_order(sid, po_id)
+    if not po and sid == "default_store":
+        po = _PURCHASE_ORDERS_STORE.get(po_id)
+    if not po and sid == "default_store":
         db = get_db()
         if db:
             try:
@@ -1217,17 +1363,20 @@ def approve_purchase_order(po_id: str, approved_by: str = "shopkeeper") -> Dict[
     po["status"] = "approved"
     po["approved_by"] = approved_by
     po["approved_at"] = datetime.now(timezone.utc).isoformat()
-    _PURCHASE_ORDERS_STORE[po_id] = po
+    db_upsert_purchase_order(sid, po_id, po)
+    if sid == "default_store":
+        _PURCHASE_ORDERS_STORE[po_id] = po
 
     db = get_db()
-    if db:
+    if db and sid == "default_store":
         try:
             db.collection("purchase_orders").document(po_id).set(po)
         except Exception:
             pass
 
     # Post-write verify step
-    verified = (_PURCHASE_ORDERS_STORE.get(po_id, {}).get("status") == "approved")
+    saved_po = db_get_purchase_order(sid, po_id) or {}
+    verified = (saved_po.get("status") == "approved")
 
     out = {
         "success": True,
@@ -1246,7 +1395,10 @@ def reject_purchase_order(po_id: str, reason: Optional[str] = None) -> Dict[str,
     Reject a draft purchase order from the UI.
     """
     start_time = time.time()
-    po = _PURCHASE_ORDERS_STORE.get(po_id)
+    sid = get_current_store_id()
+    po = db_get_purchase_order(sid, po_id)
+    if not po and sid == "default_store":
+        po = _PURCHASE_ORDERS_STORE.get(po_id)
     if not po:
         out = {"success": False, "verified": False, "message": f"Purchase Order '{po_id}' nahi mila."}
         log_tool_call("reject_purchase_order", {"po_id": po_id}, out, False, (time.time() - start_time) * 1000)
@@ -1255,9 +1407,12 @@ def reject_purchase_order(po_id: str, reason: Optional[str] = None) -> Dict[str,
     po["status"] = "rejected"
     po["rejected_at"] = datetime.now(timezone.utc).isoformat()
     po["reject_reason"] = reason or "Shopkeeper ne reject kar diya"
-    _PURCHASE_ORDERS_STORE[po_id] = po
+    db_upsert_purchase_order(sid, po_id, po)
+    if sid == "default_store":
+        _PURCHASE_ORDERS_STORE[po_id] = po
 
-    verified = (_PURCHASE_ORDERS_STORE.get(po_id, {}).get("status") == "rejected")
+    saved_po = db_get_purchase_order(sid, po_id) or {}
+    verified = (saved_po.get("status") == "rejected")
     out = {
         "success": True,
         "verified": verified,
@@ -1270,8 +1425,9 @@ def reject_purchase_order(po_id: str, reason: Optional[str] = None) -> Dict[str,
 
 def get_all_purchase_orders() -> List[Dict[str, Any]]:
     """Return all purchase orders sorted by created_at descending."""
+    sid = get_current_store_id()
     db = get_db()
-    if db:
+    if db and sid == "default_store":
         try:
             docs = db.collection("purchase_orders").order_by("created_at", direction="DESCENDING").stream()
             results = [d.to_dict() for d in docs]
@@ -1279,13 +1435,19 @@ def get_all_purchase_orders() -> List[Dict[str, Any]]:
                 return results
         except Exception:
             pass
-    pos = list(_PURCHASE_ORDERS_STORE.values())
+    pos = db_get_purchase_orders(sid)
+    if not pos and sid == "default_store":
+        pos = list(_PURCHASE_ORDERS_STORE.values())
     pos.sort(key=lambda x: x.get("created_at", ""), reverse=True)
     return pos
 
 def get_purchase_order(po_id: str) -> Optional[Dict[str, Any]]:
     """Get single purchase order by ID."""
-    return _PURCHASE_ORDERS_STORE.get(po_id)
+    sid = get_current_store_id()
+    po = db_get_purchase_order(sid, po_id)
+    if not po and sid == "default_store":
+        return _PURCHASE_ORDERS_STORE.get(po_id)
+    return po
 
 # ----------------- PHASE 7: DASHBOARD & DEMO DATA -----------------
 def get_dashboard_summary() -> Dict[str, Any]:
@@ -1305,8 +1467,9 @@ def get_dashboard_summary() -> Dict[str, Any]:
     total_sales_pkr = 0.0
     total_cogs_pkr = 0.0
     item_sales_map: Dict[str, Dict[str, Any]] = {}
+    all_sales = _get_all_sales_internal()
 
-    for s in _SALES_LOGS:
+    for s in all_sales:
         revenue = float(s.get("total_amount", 0.0))
         qty = float(s.get("quantity", 0.0))
         item_id = s.get("item_id", "")
@@ -1386,7 +1549,7 @@ def get_dashboard_summary() -> Dict[str, Any]:
         "verified": True,
         "today_sales": total_sales_pkr,
         "estimated_profit": estimated_profit_pkr,
-        "sales_count": len(_SALES_LOGS),
+        "sales_count": len(all_sales),
         "top_sellers": top_sellers,
         "low_stock_count": low_stock_count,
         "critical_items_count": len(critical_items),
@@ -1447,3 +1610,228 @@ def load_demo_data() -> Dict[str, Any]:
     return out
 
 
+
+
+# ----------------- STORE CRUD OPERATIONS (ITEMS, SALES, CUSTOMERS) -----------------
+
+def create_store_item(payload: Dict[str, Any]) -> Dict[str, Any]:
+    name = (payload.get("name") or "").strip()
+    if not name:
+        return {"success": False, "message": "Item ka naam zaroori hai."}
+
+    item_id = payload.get("id") or f"item_{re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_')}_{uuid.uuid4().hex[:4]}"
+    cost_price = float(payload.get("cost_price", 0) or 0)
+    selling_price = float(payload.get("selling_price", 0) or 0)
+    item = {
+        "id": item_id,
+        "name": name,
+        "urdu_name": (payload.get("urdu_name") or name).strip(),
+        "stock_quantity": round(float(payload.get("stock_quantity", 0) or 0), 2),
+        "unit": (payload.get("unit") or "kg").strip(),
+        "cost_price": cost_price,
+        "selling_price": selling_price if selling_price > 0 else round(cost_price * 1.15, 2),
+        "low_stock_threshold": float(payload.get("low_stock_threshold", 5.0) or 5.0),
+        "reorder_level": float(payload.get("reorder_level", payload.get("low_stock_threshold", 8.0)) or 8.0),
+        "default_daily_sales": float(payload.get("default_daily_sales", 2.0) or 2.0),
+        "supplier_name": (payload.get("supplier_name") or "Al-Madina Wholesale Mart").strip(),
+        "category": (payload.get("category") or "General Kiryana").strip(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    _save_item_to_store(item_id, item)
+    return {"success": True, "item": item}
+
+
+def update_store_item(item_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    existing = _get_item_from_store(item_id)
+    if not existing:
+        return {"success": False, "message": "Item nahi mila."}
+
+    updated = dict(existing)
+    for str_field in ("name", "urdu_name", "unit", "supplier_name", "category"):
+        if str_field in payload and payload[str_field] is not None:
+            updated[str_field] = str(payload[str_field]).strip()
+    for num_field in ("stock_quantity", "cost_price", "selling_price", "low_stock_threshold", "reorder_level", "default_daily_sales"):
+        if num_field in payload and payload[num_field] is not None:
+            updated[num_field] = round(float(payload[num_field]), 2)
+    updated["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _save_item_to_store(item_id, updated)
+    return {"success": True, "item": updated}
+
+
+def delete_store_item(item_id: str) -> Dict[str, Any]:
+    sid = get_current_store_id()
+    deleted = db_delete_item(sid, item_id)
+    if sid == "default_store":
+        deleted = (_LOCAL_STORE.pop(item_id, None) is not None) or deleted
+    if not deleted:
+        return {"success": False, "message": "Item nahi mila."}
+    return {"success": True, "item_id": item_id}
+
+
+def get_all_sales(limit: int = 100) -> List[Dict[str, Any]]:
+    sales = list(_get_all_sales_internal())
+    sales.sort(key=lambda x: x.get("timestamp", ""), reverse=True)
+    return sales[:limit]
+
+
+def create_manual_sale(item_id: str, quantity: float, rate: Optional[float] = None, note: Optional[str] = None) -> Dict[str, Any]:
+    item = _get_item_from_store(item_id)
+    if not item:
+        return {"success": False, "message": "Item nahi mila."}
+    qty = float(quantity)
+    if qty <= 0:
+        return {"success": False, "message": "Miqdaar 0 se zyada honi chahiye."}
+
+    old_stock = float(item.get("stock_quantity", 0))
+    unit_rate = float(rate) if rate is not None else float(item.get("selling_price", 0))
+    total_amount = round(unit_rate * qty, 2)
+
+    updated_item = dict(item)
+    updated_item["stock_quantity"] = max(0.0, round(old_stock - qty, 2))
+    updated_item["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _save_item_to_store(item_id, updated_item)
+
+    sale_record = {
+        "sale_id": f"sale_{uuid.uuid4().hex[:8]}",
+        "item_id": item_id,
+        "item_name": item.get("name", "Item"),
+        "quantity": qty,
+        "unit": item.get("unit", "kg"),
+        "rate": unit_rate,
+        "total_amount": total_amount,
+        "note": note or "",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    sid = get_current_store_id()
+    db_upsert_sale(sid, sale_record["sale_id"], sale_record)
+    if sid == "default_store":
+        _SALES_LOGS.append(sale_record)
+    return {"success": True, "sale": sale_record, "item": updated_item}
+
+
+def update_sale(sale_id: str, quantity: Optional[float] = None, rate: Optional[float] = None, total_amount: Optional[float] = None, note: Optional[str] = None) -> Dict[str, Any]:
+    sid = get_current_store_id()
+    sale = db_get_sale(sid, sale_id)
+    if not sale and sid == "default_store":
+        sale = next((s for s in _SALES_LOGS if s.get("sale_id") == sale_id), None)
+    if not sale:
+        return {"success": False, "message": "Sale record nahi mila."}
+
+    old_qty = float(sale.get("quantity", 0))
+    new_qty = float(quantity) if quantity is not None else old_qty
+    if new_qty <= 0:
+        return {"success": False, "message": "Miqdaar 0 se zyada honi chahiye."}
+
+    new_rate = float(rate) if rate is not None else float(sale.get("rate", 0))
+    new_total = float(total_amount) if total_amount is not None else round(new_qty * new_rate, 2)
+
+    # Adjust stock by quantity delta if item still exists
+    qty_delta = new_qty - old_qty
+    item = _get_item_from_store(sale.get("item_id", ""))
+    if item and abs(qty_delta) > 1e-6:
+        updated_item = dict(item)
+        updated_item["stock_quantity"] = max(0.0, round(float(item.get("stock_quantity", 0)) - qty_delta, 2))
+        updated_item["updated_at"] = datetime.now(timezone.utc).isoformat()
+        _save_item_to_store(item["id"], updated_item)
+
+    updated_sale = dict(sale)
+    updated_sale["quantity"] = new_qty
+    updated_sale["rate"] = new_rate
+    updated_sale["total_amount"] = new_total
+    if note is not None:
+        updated_sale["note"] = note
+    updated_sale["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+    db_upsert_sale(sid, sale_id, updated_sale)
+    if sid == "default_store":
+        for idx, s in enumerate(_SALES_LOGS):
+            if s.get("sale_id") == sale_id:
+                _SALES_LOGS[idx] = updated_sale
+                break
+    return {"success": True, "sale": updated_sale}
+
+
+def delete_sale(sale_id: str) -> Dict[str, Any]:
+    sid = get_current_store_id()
+    sale = db_get_sale(sid, sale_id)
+    if not sale and sid == "default_store":
+        sale = next((s for s in _SALES_LOGS if s.get("sale_id") == sale_id), None)
+    if not sale:
+        return {"success": False, "message": "Sale record nahi mila."}
+
+    # Restore stock
+    item = _get_item_from_store(sale.get("item_id", ""))
+    if item:
+        updated_item = dict(item)
+        updated_item["stock_quantity"] = round(float(item.get("stock_quantity", 0)) + float(sale.get("quantity", 0)), 2)
+        updated_item["updated_at"] = datetime.now(timezone.utc).isoformat()
+        _save_item_to_store(item["id"], updated_item)
+
+    db_delete_sale(sid, sale_id)
+    if sid == "default_store":
+        _SALES_LOGS[:] = [s for s in _SALES_LOGS if s.get("sale_id") != sale_id]
+    return {"success": True, "sale_id": sale_id}
+
+
+def create_customer(name: str, urdu_name: Optional[str] = None, phone: str = "", current_balance: float = 0.0) -> Dict[str, Any]:
+    clean_name = (name or "").strip()
+    if not clean_name:
+        return {"success": False, "message": "Gahak ka naam zaroori hai."}
+
+    cust_id = f"cust_{re.sub(r'[^a-z0-9]+', '_', clean_name.lower()).strip('_')}_{uuid.uuid4().hex[:4]}"
+    bal = round(float(current_balance or 0.0), 2)
+    history = []
+    if bal > 0:
+        history.append({
+            "id": f"tx_{uuid.uuid4().hex[:8]}",
+            "type": "udhaar",
+            "amount": bal,
+            "old_balance": 0.0,
+            "new_balance": bal,
+            "note": "Shuruwati baqaya",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        })
+    cust = {
+        "id": cust_id,
+        "name": clean_name,
+        "urdu_name": (urdu_name or clean_name).strip(),
+        "phone": (phone or "").strip(),
+        "current_balance": bal,
+        "aliases": [clean_name.lower()],
+        "history": history,
+    }
+    _save_customer_to_store(cust_id, cust)
+    return {"success": True, "customer": cust}
+
+
+def update_customer(customer_id: str, name: Optional[str] = None, urdu_name: Optional[str] = None, phone: Optional[str] = None) -> Dict[str, Any]:
+    sid = get_current_store_id()
+    cust = db_get_customer(sid, customer_id)
+    if not cust and sid == "default_store":
+        cust = _CUSTOMERS_STORE.get(customer_id)
+    if not cust:
+        return {"success": False, "message": "Gahak nahi mila."}
+
+    updated = dict(cust)
+    if name is not None and name.strip():
+        updated["name"] = name.strip()
+        aliases = set(updated.get("aliases") or [])
+        aliases.add(name.strip().lower())
+        updated["aliases"] = list(aliases)
+    if urdu_name is not None:
+        updated["urdu_name"] = urdu_name.strip() or updated["name"]
+    if phone is not None:
+        updated["phone"] = phone.strip()
+
+    _save_customer_to_store(customer_id, updated)
+    return {"success": True, "customer": updated}
+
+
+def delete_customer(customer_id: str) -> Dict[str, Any]:
+    sid = get_current_store_id()
+    deleted = db_delete_customer(sid, customer_id)
+    if sid == "default_store":
+        deleted = (_CUSTOMERS_STORE.pop(customer_id, None) is not None) or deleted
+    if not deleted:
+        return {"success": False, "message": "Gahak nahi mila."}
+    return {"success": True, "customer_id": customer_id}

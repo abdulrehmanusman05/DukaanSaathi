@@ -1043,3 +1043,70 @@ body {
 .scrap-input:focus {
   box-shadow: 0 0 0 3px rgba(246, 213, 122, 0.6);
 }
+
+/* Auth / Sign-In Scrapbook Page */
+.auth-wrapper {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+}
+
+.auth-card {
+  position: relative;
+  width: 100%;
+  max-width: 440px;
+  background: var(--paper-cream);
+  border: 2.5px solid var(--ink-dark);
+  border-radius: 18px;
+  padding: 28px 26px 26px;
+  box-shadow: 6px 6px 0px var(--ink-dark);
+}
+
+.auth-card::before {
+  content: '';
+  position: absolute;
+  top: -11px;
+  left: 50%;
+  transform: translateX(-50%) rotate(-2deg);
+  width: 96px;
+  height: 20px;
+  background: var(--tape-yellow);
+  border: 1px dashed rgba(44, 33, 25, 0.22);
+}
+
+.stock-item-pill {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.stock-item-actions {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.mini-icon-btn {
+  background: var(--paper-warm);
+  border: 1px solid var(--ink-dark);
+  color: var(--ink-dark);
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mini-icon-btn:hover {
+  background: #f6d57a;
+}
+
+.mini-icon-btn-danger:hover {
+  background: #fde4e1;
+  color: var(--stamp-red);
+}

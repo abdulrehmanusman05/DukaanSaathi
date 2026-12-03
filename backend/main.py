@@ -1,16 +1,30 @@
 import os
 import uuid
 from typing import Optional, List, Dict, Any
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Header
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from backend.database import get_db
+from backend.storage import current_store_id, get_storage_backend_name
+from backend.auth import register_user, login_user, get_user_from_token
 from backend.agent import dukaan_agent
 from backend.tools import (
     get_agent_logs,
     reset_local_store,
+    seed_store_data,
+    get_all_items,
+    create_store_item,
+    update_store_item,
+    delete_store_item,
+    get_all_sales,
+    create_manual_sale,
+    update_sale,
+    delete_sale,
     get_all_customers,
+    create_customer,
+    update_customer,
+    delete_customer,
     record_udhaar,
     record_payment,
     draft_reminder,
@@ -49,6 +63,62 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def store_context_middleware(request: Request, call_next):
+    auth_header = request.headers.get("authorization") or ""
+    store_id = "default_store"
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header.split(" ", 1)[1].strip()
+        user = get_user_from_token(token)
+        if user and user.get("store_id"):
+            store_id = user["store_id"]
+    ctx_token = current_store_id.set(store_id)
+    try:
+        return await call_next(request)
+    finally:
+        current_store_id.reset(ctx_token)
+
+
+class SignupRequest(BaseModel):
+    email: str
+    password: str
+    full_name: Optional[str] = ""
+    shop_name: str
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+@app.post("/api/auth/signup")
+def auth_signup(payload: SignupRequest):
+    res = register_user(payload.email, payload.password, payload.full_name or "", payload.shop_name)
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("message"))
+    seed_store_data(res["user"]["store_id"])
+    return res
+
+
+@app.post("/api/auth/login")
+def auth_login(payload: LoginRequest):
+    res = login_user(payload.email, payload.password)
+    if not res.get("success"):
+        raise HTTPException(status_code=401, detail=res.get("message"))
+    return res
+
+
+@app.get("/api/auth/me")
+def auth_me(authorization: Optional[str] = Header(default=None)):
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Sign in required")
+    token = authorization.split(" ", 1)[1].strip()
+    user = get_user_from_token(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
+    return {"user": user}
 
 class ChatRequest(BaseModel):
     message: str
@@ -153,7 +223,8 @@ def health_check():
     firestore_status = "connected" if db is not None else "pending_credentials"
     return {
         "status": "OK",
-        "firestore": firestore_status
+        "firestore": firestore_status,
+        "storage": get_storage_backend_name(),
     }
 
 @app.post("/chat", response_model=ChatResponse)
@@ -186,20 +257,114 @@ def reset_store():
     reset_local_store()
     return {"status": "reset_successful"}
 
+class StoreItemRequest(BaseModel):
+    name: str
+    urdu_name: Optional[str] = None
+    stock_quantity: float = 0.0
+    unit: str = "kg"
+    cost_price: float = 0.0
+    selling_price: float = 0.0
+    low_stock_threshold: float = 5.0
+    supplier_name: Optional[str] = "Al-Madina Wholesale Mart"
+    category: Optional[str] = "General Kiryana"
+
+
+class StoreItemUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    urdu_name: Optional[str] = None
+    stock_quantity: Optional[float] = None
+    unit: Optional[str] = None
+    cost_price: Optional[float] = None
+    selling_price: Optional[float] = None
+    low_stock_threshold: Optional[float] = None
+    supplier_name: Optional[str] = None
+    category: Optional[str] = None
+
+
+class ManualSaleRequest(BaseModel):
+    item_id: str
+    quantity: float
+    rate: Optional[float] = None
+    note: Optional[str] = None
+
+
+class SaleUpdateRequest(BaseModel):
+    quantity: Optional[float] = None
+    rate: Optional[float] = None
+    total_amount: Optional[float] = None
+    note: Optional[str] = None
+
+
+class CreateCustomerRequest(BaseModel):
+    name: str
+    urdu_name: Optional[str] = None
+    phone: Optional[str] = ""
+    current_balance: float = 0.0
+
+
+class UpdateCustomerRequest(BaseModel):
+    name: Optional[str] = None
+    urdu_name: Optional[str] = None
+    phone: Optional[str] = None
+
+
 @app.get("/api/items")
 def list_items():
-    """List inventory items from Firestore / Local store."""
-    from backend.tools import _LOCAL_STORE
-    db = get_db()
-    if db:
-        try:
-            docs = db.collection("items").stream()
-            items = [doc.to_dict() | {"id": doc.id} for doc in docs]
-            if items:
-                return {"items": items}
-        except Exception:
-            pass
-    return {"items": list(_LOCAL_STORE.values())}
+    """List inventory items for the current store."""
+    return {"items": get_all_items()}
+
+
+@app.post("/api/items")
+def create_item_endpoint(payload: StoreItemRequest):
+    res = create_store_item(payload.model_dump())
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("message"))
+    return res
+
+
+@app.put("/api/items/{item_id}")
+def update_item_endpoint(item_id: str, payload: StoreItemUpdateRequest):
+    res = update_store_item(item_id, payload.model_dump(exclude_unset=True))
+    if not res.get("success"):
+        raise HTTPException(status_code=404, detail=res.get("message"))
+    return res
+
+
+@app.delete("/api/items/{item_id}")
+def delete_item_endpoint(item_id: str):
+    res = delete_store_item(item_id)
+    if not res.get("success"):
+        raise HTTPException(status_code=404, detail=res.get("message"))
+    return res
+
+
+@app.get("/api/sales")
+def list_sales_endpoint(limit: int = 100):
+    return {"sales": get_all_sales(limit=limit)}
+
+
+@app.post("/api/sales")
+def create_sale_endpoint(payload: ManualSaleRequest):
+    res = create_manual_sale(payload.item_id, payload.quantity, payload.rate, payload.note)
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("message"))
+    return res
+
+
+@app.put("/api/sales/{sale_id}")
+def update_sale_endpoint(sale_id: str, payload: SaleUpdateRequest):
+    res = update_sale(sale_id, payload.quantity, payload.rate, payload.total_amount, payload.note)
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("message"))
+    return res
+
+
+@app.delete("/api/sales/{sale_id}")
+def delete_sale_endpoint(sale_id: str):
+    res = delete_sale(sale_id)
+    if not res.get("success"):
+        raise HTTPException(status_code=404, detail=res.get("message"))
+    return res
 
 class CustomerTransactionRequest(BaseModel):
     amount: float
@@ -223,6 +388,30 @@ def list_customers():
     """List all customers with udhaar balance and transaction history."""
     customers = get_all_customers()
     return {"customers": customers}
+
+
+@app.post("/api/customers")
+def create_customer_endpoint(payload: CreateCustomerRequest):
+    res = create_customer(payload.name, payload.urdu_name, payload.phone or "", payload.current_balance)
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("message"))
+    return res
+
+
+@app.put("/api/customers/{customer_id}")
+def update_customer_endpoint(customer_id: str, payload: UpdateCustomerRequest):
+    res = update_customer(customer_id, payload.name, payload.urdu_name, payload.phone)
+    if not res.get("success"):
+        raise HTTPException(status_code=404, detail=res.get("message"))
+    return res
+
+
+@app.delete("/api/customers/{customer_id}")
+def delete_customer_endpoint(customer_id: str):
+    res = delete_customer(customer_id)
+    if not res.get("success"):
+        raise HTTPException(status_code=404, detail=res.get("message"))
+    return res
 
 @app.get("/api/customers/{customer_id}")
 def get_customer_details(customer_id: str):
