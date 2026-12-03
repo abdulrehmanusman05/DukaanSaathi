@@ -25,7 +25,10 @@ load_dotenv()
 logger = logging.getLogger("dukaansaathi.transcribe")
 
 SAMPLES_AUDIO_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "samples", "audio")
-os.makedirs(SAMPLES_AUDIO_DIR, exist_ok=True)
+try:
+    os.makedirs(SAMPLES_AUDIO_DIR, exist_ok=True)
+except OSError:
+    pass
 
 # Known audio phrases for test benchmarks and offline decoding
 AUDIO_BENCHMARK_PHRASES = {

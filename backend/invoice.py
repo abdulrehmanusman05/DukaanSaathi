@@ -53,8 +53,13 @@ class InvoiceExtractionResult(BaseModel):
 # Local store for invoices
 _INVOICES_STORE: Dict[str, Dict[str, Any]] = {}
 
-UPLOADS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads", "invoices")
-os.makedirs(UPLOADS_DIR, exist_ok=True)
+_DEFAULT_UPLOADS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads", "invoices")
+UPLOADS_DIR = "/tmp/dukaansaathi_uploads/invoices" if os.getenv("VERCEL") else _DEFAULT_UPLOADS_DIR
+try:
+    os.makedirs(UPLOADS_DIR, exist_ok=True)
+except OSError:
+    UPLOADS_DIR = "/tmp/dukaansaathi_uploads/invoices"
+    os.makedirs(UPLOADS_DIR, exist_ok=True)
 
 # Strict JSON Schema Definition for Gemini Structured Output
 INVOICE_JSON_SCHEMA = {
