@@ -173,12 +173,16 @@ def _call_gemini_audio(audio_bytes: bytes, mime_type: str, api_key: str) -> Opti
 
         client = genai.Client(api_key=api_key)
         audio_part = types.Part.from_bytes(data=audio_bytes, mime_type=mime_type)
-        response = client.models.generate_content(
-            model="gemini-1.5-flash",
-            contents=[SHOP_CONTEXT_PROMPT, audio_part]
-        )
-        if response and response.text:
-            return response.text.strip().strip('"').strip("'")
+        for model_name in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=[SHOP_CONTEXT_PROMPT, audio_part]
+                )
+                if response and response.text:
+                    return response.text.strip().strip('"').strip("'")
+            except Exception as inner_e:
+                logger.warning(f"google.genai model {model_name} failed: {inner_e}")
     except Exception as e:
         logger.warning(f"google.genai SDK attempt failed: {e}")
 

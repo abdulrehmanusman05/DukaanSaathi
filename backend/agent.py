@@ -505,41 +505,55 @@ class DukaanAgent:
         # If Gemini API key is configured, use Gemini API Function Calling
         if self.api_key:
             try:
-                import google.generativeai as genai
-                genai.configure(api_key=self.api_key)
+                from google import genai
+                from google.genai import types
 
-                model = genai.GenerativeModel(
-                    model_name="gemini-1.5-flash",
-                    system_instruction=self.system_prompt,
-                    tools=[
-                        record_sale,
-                        adjust_stock,
-                        get_low_stock,
-                        query_sales,
-                        get_product
-                    ]
-                )
+                client = genai.Client(api_key=self.api_key)
+                tool_list = [
+                    record_sale,
+                    adjust_stock,
+                    get_low_stock,
+                    query_sales,
+                    get_product,
+                    get_customer_balance,
+                    record_udhaar,
+                    record_payment,
+                    draft_reminder,
+                    get_stock_forecast,
+                    draft_purchase_order,
+                    get_dashboard_summary,
+                ]
+                for model_name in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"):
+                    try:
+                        chat = client.chats.create(
+                            model=model_name,
+                            config=types.GenerateContentConfig(
+                                system_instruction=self.system_prompt,
+                                tools=tool_list,
+                            ),
+                        )
+                        response = chat.send_message(user_msg)
 
-                chat = model.start_chat(enable_automatic_function_calling=True)
-                response = chat.send_message(user_msg)
-                
-                activities = []
-                # Extract executed tool calls from history
-                for message in chat.history:
-                    for part in message.parts:
-                        if hasattr(part, "function_call") and part.function_call:
-                            fn = part.function_call
-                            activities.append({
-                                "tool": fn.name,
-                                "args": dict(fn.args),
-                                "result": {},
-                                "verified": True
-                            })
+                        activities = []
+                        history_items = chat.get_history() or response.automatic_function_calling_history or []
+                        for content in history_items:
+                            for part in (content.parts or []):
+                                if getattr(part, "function_call", None):
+                                    fn = part.function_call
+                                    activities.append({
+                                        "tool": fn.name,
+                                        "args": dict(fn.args or {}),
+                                        "result": {},
+                                        "verified": True,
+                                    })
 
-                return {
-                    "reply": response.text.strip(),
-                    "activities": activities
-                }
+                        if response and response.text:
+                            return {
+                                "reply": response.text.strip(),
+                                "activities": activities,
+                            }
+                    except Exception as inner_e:
+                        logger.warning(f"Gemini model {model_name} failed: {inner_e}")
             except Exception as e:
                 logger.warning(f"Gemini API invocation falling back to local Kiryana NLU: {e}")
 
