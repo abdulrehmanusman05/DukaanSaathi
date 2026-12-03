@@ -309,13 +309,14 @@ export default function App() {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages])
 
-  const handleAuthSubmit = async (e) => {
-    e.preventDefault()
+  const handleAuthSubmit = async (e, overrideCreds = null) => {
+    if (e) e.preventDefault()
     setAuthError('')
     setAuthSubmitting(true)
     try {
-      const endpoint = authMode === 'signup' ? '/api/auth/signup' : '/api/auth/login'
-      const body = authMode === 'signup'
+      const mode = overrideCreds ? 'login' : authMode
+      const endpoint = mode === 'signup' ? '/api/auth/signup' : '/api/auth/login'
+      const body = mode === 'signup'
         ? {
             email: authEmail,
             password: authPassword,
@@ -323,8 +324,8 @@ export default function App() {
             shop_name: authShopName
           }
         : {
-            email: authEmail,
-            password: authPassword
+            email: overrideCreds ? overrideCreds.email : authEmail,
+            password: overrideCreds ? overrideCreds.password : authPassword
           }
 
       const res = await fetch(endpoint, {
@@ -1131,6 +1132,18 @@ export default function App() {
                   ? '✓ Dukaan Account Banayein'
                   : '🔓 Dukaan Kholein (Sign In)'}
             </button>
+
+            {authMode === 'login' && (
+              <button
+                type="button"
+                className="action-btn"
+                disabled={authSubmitting}
+                style={{ width: '100%', padding: '10px', fontSize: '13px' }}
+                onClick={() => handleAuthSubmit(null, { email: 'shop@dukaansaathi.pk', password: '1234' })}
+              >
+                ⚡ Demo Shop Login (shop@dukaansaathi.pk / 1234)
+              </button>
+            )}
           </form>
 
           <div style={{ marginTop: '16px', paddingTop: '12px', borderTop: '1.5px dashed #cbb89d', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', color: 'var(--ink-muted)', fontWeight: 700 }}>
