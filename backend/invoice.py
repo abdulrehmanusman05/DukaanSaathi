@@ -26,6 +26,7 @@ from backend.matching import resolve_item, ITEM_CATALOG
 from backend.tools import adjust_stock, _get_item_from_store, _save_item_to_store, log_tool_call
 from backend.database import get_db
 from backend.storage import get_current_store_id, db_get_invoice, db_upsert_invoice
+from backend.gemini_client import create_gemini_client, get_gemini_model, is_gemini_configured
 
 # Strict JSON Schema for invoice line item
 class InvoiceLineItem(BaseModel):
@@ -93,16 +94,14 @@ def extract_invoice_gemini_multimodal(image_bytes: bytes, mime_type: str = "imag
     """
     Calls Gemini Multimodal API with strict JSON schema to extract invoice line items.
     """
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
-        logger.info("No GEMINI_API_KEY set; using high-accuracy OCR simulation for sample images.")
+    if not is_gemini_configured():
+        logger.info("No GEMINI_API_KEY or Vertex AI config set; using high-accuracy OCR simulation for sample images.")
         return simulate_invoice_extraction(image_bytes)
 
     try:
-        from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=api_key)
+        client = create_gemini_client()
 
         prompt = """
         You are an expert Pakistani Kiryana Wholesale Invoice reader.
@@ -119,24 +118,17 @@ def extract_invoice_gemini_multimodal(image_bytes: bytes, mime_type: str = "imag
         """
 
         image_part = types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
-        last_err = None
-        for model_name in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"):
-            try:
-                response = client.models.generate_content(
-                    model=model_name,
-                    contents=[prompt, image_part],
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        response_schema=INVOICE_JSON_SCHEMA,
-                        temperature=0.1,
-                    ),
-                )
-                parsed = json.loads(response.text)
-                return parsed
-            except Exception as inner_e:
-                last_err = inner_e
-                logger.warning(f"Gemini Multimodal model {model_name} failed: {inner_e}")
-        raise last_err
+        response = client.models.generate_content(
+            model=get_gemini_model(),
+            contents=[prompt, image_part],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=INVOICE_JSON_SCHEMA,
+                temperature=0.1,
+            ),
+        )
+        parsed = json.loads(response.text)
+        return parsed
     except Exception as e:
         logger.warning(f"Gemini Multimodal call encountered issue: {e}. Falling back to simulation.")
         return simulate_invoice_extraction(image_bytes)

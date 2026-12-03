@@ -28,6 +28,7 @@ from backend.tools import (
     draft_purchase_order,
     get_dashboard_summary
 )
+from backend.gemini_client import create_gemini_client, get_gemini_model, is_gemini_configured
 
 SYSTEM_PROMPT_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -502,13 +503,13 @@ class DukaanAgent:
         Attempts Gemini Generative AI tool-calling when GEMINI_API_KEY is available;
         falls back smoothly to deterministic Kiryana NLU loop.
         """
-        # If Gemini API key is configured, use Gemini API Function Calling
-        if self.api_key:
+        # If Vertex AI or Gemini API key is configured, use Gemini API Function Calling
+        if is_gemini_configured() or self.api_key:
             try:
-                from google import genai
                 from google.genai import types
 
-                client = genai.Client(api_key=self.api_key)
+                client = create_gemini_client(self.api_key)
+                model_name = get_gemini_model()
                 tool_list = [
                     record_sale,
                     adjust_stock,
@@ -523,37 +524,33 @@ class DukaanAgent:
                     draft_purchase_order,
                     get_dashboard_summary,
                 ]
-                for model_name in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"):
-                    try:
-                        chat = client.chats.create(
-                            model=model_name,
-                            config=types.GenerateContentConfig(
-                                system_instruction=self.system_prompt,
-                                tools=tool_list,
-                            ),
-                        )
-                        response = chat.send_message(user_msg)
+                chat = client.chats.create(
+                    model=model_name,
+                    config=types.GenerateContentConfig(
+                        system_instruction=self.system_prompt,
+                        tools=tool_list,
+                    ),
+                )
+                response = chat.send_message(user_msg)
 
-                        activities = []
-                        history_items = chat.get_history() or response.automatic_function_calling_history or []
-                        for content in history_items:
-                            for part in (content.parts or []):
-                                if getattr(part, "function_call", None):
-                                    fn = part.function_call
-                                    activities.append({
-                                        "tool": fn.name,
-                                        "args": dict(fn.args or {}),
-                                        "result": {},
-                                        "verified": True,
-                                    })
+                activities = []
+                history_items = chat.get_history() or response.automatic_function_calling_history or []
+                for content in history_items:
+                    for part in (content.parts or []):
+                        if getattr(part, "function_call", None):
+                            fn = part.function_call
+                            activities.append({
+                                "tool": fn.name,
+                                "args": dict(fn.args or {}),
+                                "result": {},
+                                "verified": True,
+                            })
 
-                        if response and response.text:
-                            return {
-                                "reply": response.text.strip(),
-                                "activities": activities,
-                            }
-                    except Exception as inner_e:
-                        logger.warning(f"Gemini model {model_name} failed: {inner_e}")
+                if response and response.text:
+                    return {
+                        "reply": response.text.strip(),
+                        "activities": activities,
+                    }
             except Exception as e:
                 logger.warning(f"Gemini API invocation falling back to local Kiryana NLU: {e}")
 

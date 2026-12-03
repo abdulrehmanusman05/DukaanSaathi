@@ -24,6 +24,8 @@ from dotenv import load_dotenv
 load_dotenv()
 logger = logging.getLogger("dukaansaathi.transcribe")
 
+from backend.gemini_client import create_gemini_client, get_gemini_model, is_gemini_configured
+
 SAMPLES_AUDIO_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "samples", "audio")
 try:
     os.makedirs(SAMPLES_AUDIO_DIR, exist_ok=True)
@@ -133,8 +135,8 @@ def transcribe_audio_gemini(audio_bytes: bytes, raw_content_type: str = "audio/w
     mime_type = clean_mime_type(raw_content_type)
     api_key = os.getenv("GEMINI_API_KEY")
 
-    if not api_key:
-        logger.info("No GEMINI_API_KEY configured. Using audio fallback decoding.")
+    if not is_gemini_configured():
+        logger.info("No GEMINI_API_KEY or Vertex AI config set. Using audio fallback decoding.")
         transcript = decode_audio_fallback(audio_bytes)
         lang = detect_language_guess(transcript)
         return {
@@ -167,43 +169,39 @@ def transcribe_audio_gemini(audio_bytes: bytes, raw_content_type: str = "audio/w
         "source": "gemini_multimodal"
     }
 
-def _call_gemini_audio(audio_bytes: bytes, mime_type: str, api_key: str) -> Optional[str]:
+def _call_gemini_audio(audio_bytes: bytes, mime_type: str, api_key: Optional[str] = None) -> Optional[str]:
     """Internal helper to invoke Gemini API with audio part."""
     # Attempt 1: google.genai SDK
     try:
-        from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=api_key)
+        client = create_gemini_client(api_key)
         audio_part = types.Part.from_bytes(data=audio_bytes, mime_type=mime_type)
-        for model_name in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"):
-            try:
-                response = client.models.generate_content(
-                    model=model_name,
-                    contents=[SHOP_CONTEXT_PROMPT, audio_part]
-                )
-                if response and response.text:
-                    return response.text.strip().strip('"').strip("'")
-            except Exception as inner_e:
-                logger.warning(f"google.genai model {model_name} failed: {inner_e}")
+        response = client.models.generate_content(
+            model=get_gemini_model(),
+            contents=[SHOP_CONTEXT_PROMPT, audio_part]
+        )
+        if response and response.text:
+            return response.text.strip().strip('"').strip("'")
     except Exception as e:
         logger.warning(f"google.genai SDK attempt failed: {e}")
 
     # Attempt 2: google.generativeai SDK
-    try:
-        import google.generativeai as gai
-        gai.configure(api_key=api_key)
+    if api_key:
+        try:
+            import google.generativeai as gai
+            gai.configure(api_key=api_key)
 
-        model = gai.GenerativeModel("gemini-1.5-flash")
-        audio_part = {
-            "mime_type": mime_type,
-            "data": audio_bytes
-        }
-        response = model.generate_content([SHOP_CONTEXT_PROMPT, audio_part])
-        if response and response.text:
-            return response.text.strip().strip('"').strip("'")
-    except Exception as e:
-        logger.warning(f"google.generativeai SDK attempt failed: {e}")
+            model = gai.GenerativeModel(get_gemini_model())
+            audio_part = {
+                "mime_type": mime_type,
+                "data": audio_bytes
+            }
+            response = model.generate_content([SHOP_CONTEXT_PROMPT, audio_part])
+            if response and response.text:
+                return response.text.strip().strip('"').strip("'")
+        except Exception as e:
+            logger.warning(f"google.generativeai SDK attempt failed: {e}")
 
     return None
 
