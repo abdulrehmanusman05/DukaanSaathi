@@ -260,6 +260,23 @@ export default function App() {
       .catch(() => {})
   }
 
+  const handleSeedDemo = async () => {
+    setDashboardLoading(true);
+    try {
+      const res = await apiFetch("/api/seed-demo", { method: "POST" });
+      const data = await res.json();
+      if (data.success) {
+        await fetchDashboard();
+        alert("Demo data successfully generated!");
+      } else {
+        alert(data.message || "Error generating demo data");
+      }
+    } catch (e) {
+      alert("Error: " + e.message);
+    }
+    setDashboardLoading(false);
+  }
+
   const fetchDashboard = (tokenOverride = null) => {
     setDashboardLoading(true)
     setDashboardError(null)
