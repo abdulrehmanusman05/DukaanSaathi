@@ -26,8 +26,9 @@ from backend.tools import (
     draft_reminder,
     get_stock_forecast,
     draft_purchase_order,
-    get_dashboard_summary
-    , propose_add_item, propose_remove_item
+    get_dashboard_summary,
+    propose_add_item,
+    propose_remove_item
 )
 from backend.gemini_client import create_gemini_client, get_gemini_model, is_gemini_configured
 
@@ -59,8 +60,9 @@ AVAILABLE_TOOLS = {
     "draft_reminder": draft_reminder,
     "get_stock_forecast": get_stock_forecast,
     "draft_purchase_order": draft_purchase_order,
-    "get_dashboard_summary": get_dashboard_summary
-    , propose_add_item, propose_remove_item
+    "get_dashboard_summary": get_dashboard_summary,
+"propose_add_item": propose_add_item,
+"propose_remove_item": propose_remove_item
 }
 
 # Urdu number words to digits mapping
@@ -470,10 +472,8 @@ class DukaanAgent:
         elif any(w in lower for w in ["summary", "munafa", "aaj ka hisaab", "dashboard", "khulasa"]):
             tool_args = {}
             result, verified = dispatch_tool("get_dashboard_summary", tool_args)
-    , propose_add_item, propose_remove_item
             activities.append({
                 "tool": "get_dashboard_summary",
-    , propose_add_item, propose_remove_item
                 "args": tool_args,
                 "result": result,
                 "verified": verified
@@ -529,7 +529,6 @@ class DukaanAgent:
                     get_dashboard_summary,
                     propose_add_item,
                     propose_remove_item,
-    , propose_add_item, propose_remove_item
                 ]
                 chat = client.chats.create(
                     model=model_name,
