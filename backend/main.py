@@ -10,6 +10,7 @@ from backend.storage import current_store_id, get_storage_backend_name
 from backend.auth import register_user, login_user, get_user_from_token
 from backend.agent import dukaan_agent
 from backend.tools import (
+from backend.demo_data import generate_full_demo_data
     get_agent_logs,
     reset_local_store,
     seed_store_data,
@@ -536,3 +537,20 @@ if __name__ == "__main__":
     port = int(os.getenv("PORT", 8080))
     uvicorn.run("backend.main:app", host="0.0.0.0", port=port, reload=True)
 
+
+@app.post("/api/seed-demo")
+def seed_demo_api(authorization: Optional[str] = Header(None)):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    token = authorization.split("Bearer ")[1]
+    user = get_user_from_token(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid token")
+    
+    store_id = user["store_id"]
+    from backend.storage import current_store_id
+    current_store_id.set(store_id)
+    
+    generate_full_demo_data(store_id)
+    
+    return {"success": True, "message": "Demo data generated successfully."}

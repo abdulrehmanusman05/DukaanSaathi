@@ -1388,6 +1388,7 @@ export default function App() {
               <h3 className="hand-font" style={{ fontSize: '21px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' }}>
                 📝 {t.dailySummary}
               </h3>
+               <button onClick={handleSeedDemo} className="action-btn action-btn-reminder" style={{ padding: '5px 12px', marginRight: '8px' }}>✨ Seed Demo Data</button>
               <button onClick={() => fetchDashboard()} className="action-btn" style={{ padding: '5px 12px' }}>
                 🔄 {t.refresh}
               </button>
