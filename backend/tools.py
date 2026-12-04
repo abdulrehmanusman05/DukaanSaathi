@@ -1835,3 +1835,35 @@ def delete_customer(customer_id: str) -> Dict[str, Any]:
     if not deleted:
         return {"success": False, "message": "Gahak nahi mila."}
     return {"success": True, "customer_id": customer_id}
+from typing import Dict, Any, Optional
+from backend.matching import resolve_item
+
+def propose_add_item(name: str, selling_price: float, cost_price: float = 0.0, stock_quantity: float = 0.0, unit: str = "kg", category: str = "General") -> Dict[str, Any]:
+    """
+    Propose adding a new item to the store catalog. 
+    Use this when the user asks to create, add, or introduce a new product to their shop's inventory.
+    The UI will open a confirmation modal for the user to finalize the addition.
+    """
+    return {
+        "success": True,
+        "message": f"Proposal sent to UI to add item '{name}'. User will confirm.",
+        "verified": True
+    }
+
+def propose_remove_item(item_name: str) -> Dict[str, Any]:
+    """
+    Propose removing an existing item from the store catalog.
+    Use this when the user asks to delete or remove a product entirely from their shop.
+    The UI will prompt the user for final confirmation.
+    """
+    resolved = resolve_item(item_name)
+    if not resolved:
+        return {"success": False, "message": f"Item '{item_name}' nahi mila. Pehle item ka sahi naam confirm karein.", "verified": False}
+    
+    return {
+        "success": True,
+        "item_id": resolved["id"],
+        "item_name": resolved["name"],
+        "message": f"Proposal sent to UI to delete item '{resolved['name']}'. User will confirm.",
+        "verified": True
+    }

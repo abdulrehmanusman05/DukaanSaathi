@@ -773,6 +773,30 @@ export default function App() {
 
       setMessages(prev => [...prev, { sender: 'assistant', text: data.reply }])
 
+      // Intercept confirmation tools
+      if (data.activities && data.activities.length > 0) {
+        data.activities.forEach(act => {
+          if (act.tool === 'propose_add_item') {
+            openAddItemModal();
+            setItemForm(prev => ({
+              ...prev,
+              name: act.args.name || '',
+              selling_price: act.args.selling_price || '0',
+              cost_price: act.args.cost_price || '0',
+              stock_quantity: act.args.stock_quantity || '0',
+              unit: act.args.unit || 'kg'
+            }));
+          } else if (act.tool === 'propose_remove_item') {
+            if (act.args.item_id) {
+               // We need the item name to confirm
+               handleDeleteItem(act.args.item_id, act.args.item_name || act.args.item_id);
+            } else if (act.result && act.result.item_id) {
+               handleDeleteItem(act.result.item_id, act.result.item_name || act.result.item_id);
+            }
+          }
+        });
+      }
+
       fetchDashboard()
       fetchItems()
       fetchSales()
