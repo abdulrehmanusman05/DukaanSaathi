@@ -9,8 +9,8 @@ from backend.database import get_db
 from backend.storage import current_store_id, get_storage_backend_name
 from backend.auth import register_user, login_user, get_user_from_token
 from backend.agent import dukaan_agent
-from backend.tools import (
 from backend.demo_data import generate_full_demo_data
+from backend.tools import (
     get_agent_logs,
     reset_local_store,
     seed_store_data,
